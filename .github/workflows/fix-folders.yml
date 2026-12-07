@@ -1,0 +1,30 @@
+name: Fix folders
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move files to the right places
+        run: |
+          mv_file() {
+            src=$(find app -type f -name "$1" | head -n 1)
+            if [ -n "$src" ] && [ "$src" != "$2" ]; then
+              mkdir -p "$(dirname "$2")"
+              git mv -f "$src" "$2"
+            fi
+          }
+          mv_file AndroidManifest.xml app/src/main/AndroidManifest.xml
+          mv_file themes.xml app/src/main/res/values/themes.xml
+          mv_file activity_main.xml app/src/main/res/layout/activity_main.xml
+          mv_file item_post.xml app/src/main/res/layout/item_post.xml
+          mv_file activity_post.xml app/src/main/res/layout/activity_post.xml
+          mv_file MainActivity.java app/src/main/java/com/inchristsudhakar/app/MainActivity.java
+          mv_file PostActivity.java app/src/main/java/com/inchristsudhakar/app/PostActivity.java
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix file locations" || echo "Nothing to change"
+          git push
