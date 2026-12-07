@@ -1,0 +1,34 @@
+name: Fix folders 2
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move files to the right places
+        run: |
+          fix() {
+            target="$1"
+            found=$(find . -type f -path "*/$target" -not -path "./$target" -not -path "./.git/*" | head -n 1)
+            if [ -n "$found" ]; then
+              mkdir -p "$(dirname "$target")"
+              git mv -f "$found" "$target"
+            fi
+          }
+          fix app/src/main/res/values/colors.xml
+          fix app/src/main/res/values/card_colors.xml
+          fix app/src/main/res/values-night/card_colors.xml
+          fix app/src/main/res/drawable/card_bg.xml
+          fix app/src/main/res/drawable/ic_launcher_foreground.xml
+          fix app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          fix app/src/main/res/values/themes.xml
+          fix app/src/main/res/layout/item_post.xml
+          fix app/src/main/res/layout/activity_main.xml
+          fix app/src/main/AndroidManifest.xml
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix file locations again" || echo "Nothing to change"
+          git push
