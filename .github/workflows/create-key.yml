@@ -1,0 +1,17 @@
+name: Create signing key
+on: workflow_dispatch
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate key
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          keytool -genkeypair -storetype PKCS12 -keystore inchrist.jks -alias inchrist -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" -dname "CN=Sudhakar, O=InChrist, C=IN"
+          base64 -w 0 inchrist.jks > keystore.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signing-key
+          path: keystore.txt
+          retention-days: 1
