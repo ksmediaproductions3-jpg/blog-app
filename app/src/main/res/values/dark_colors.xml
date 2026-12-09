@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="c_bg">#0E0F14</color>
+    <color name="c_surface">#1A1C24</color>
+    <color name="c_surface2">#262936</color>
+    <color name="c_text">#F2F2F5</color>
+    <color name="c_text2">#9EA2B5</color>
+    <color name="c_gold">#E3B341</color>
+    <color name="c_on_gold">#1A1405</color>
+</resources>
