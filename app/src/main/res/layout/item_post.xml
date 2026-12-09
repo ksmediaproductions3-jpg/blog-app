@@ -2,20 +2,19 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginStart="12dp"
+    android:layout_marginStart="20dp"
     android:layout_marginTop="6dp"
-    android:layout_marginEnd="12dp"
+    android:layout_marginEnd="20dp"
     android:layout_marginBottom="6dp"
-    android:background="@drawable/card_bg"
+    android:background="@drawable/bg_card_dark"
     android:clipToOutline="true"
-    android:elevation="3dp"
     android:orientation="vertical">
 
     <ImageView
         android:id="@+id/image"
         android:layout_width="match_parent"
         android:layout_height="190dp"
-        android:background="@color/brand_blue"
+        android:background="@color/c_surface2"
         android:scaleType="centerCrop" />
 
     <LinearLayout
@@ -28,6 +27,7 @@
             android:id="@+id/title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:textColor="@color/c_text"
             android:textSize="18sp"
             android:textStyle="bold" />
 
@@ -36,7 +36,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:textColor="#8A8FA3"
+            android:textColor="@color/c_text2"
             android:textSize="13sp" />
     </LinearLayout>
 </LinearLayout>
