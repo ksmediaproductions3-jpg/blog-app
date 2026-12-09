@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.InChrist" parent="Theme.AppCompat.DayNight.DarkActionBar">
-        <item name="colorPrimary">@color/brand_blue</item>
-        <item name="colorPrimaryDark">@color/brand_blue_dark</item>
-        <item name="colorAccent">@color/brand_gold</item>
+    <style name="Theme.InChrist" parent="Theme.AppCompat">
+        <item name="colorPrimary">@color/c_surface</item>
+        <item name="colorPrimaryDark">@color/c_bg</item>
+        <item name="colorAccent">@color/c_gold</item>
+        <item name="android:windowBackground">@color/c_bg</item>
+        <item name="android:statusBarColor">@color/c_bg</item>
+        <item name="android:navigationBarColor">@color/c_bg</item>
+        <item name="android:textColorPrimary">@color/c_text</item>
     </style>
 </resources>
