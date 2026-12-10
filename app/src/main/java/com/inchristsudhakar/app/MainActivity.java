@@ -1,19 +1,30 @@
 package com.inchristsudhakar.app;
 
+import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.LruCache;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -31,46 +42,71 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String FEED =
-            "https://inchristsudhakar.blogspot.com/feeds/posts/default?alt=json&max-results=500";
+    private static final String BLOG = "https://inchristsudhakar.blogspot.com";
+    private static final String FEED = BLOG + "/feeds/posts/default?alt=json&max-results=500";
+    private static final String ABOUT_URL = BLOG + "/p/about.html";
+    private static final String CONTACT_URL = BLOG + "/p/contact.html";
+    private static final String EMAIL = "sudhakarkotha65@gmail.com";
+    private static final String INSTAGRAM = "https://instagram.com/inchristsudhakar";
+
+    private static final int T_STORY = 0;
+    private static final int T_CHIPS = 1;
+    private static final int T_SECTION = 2;
+    private static final int T_POST = 3;
+    private static final int HEADER_COUNT = 3;
 
     static class Post {
         String title;
         String date;
         String url;
         String image;
+        List<String> labels = new ArrayList<>();
     }
 
     private final List<Post> all = new ArrayList<>();
     private final List<Post> shown = new ArrayList<>();
+    private final List<String> labels = new ArrayList<>();
+    private String selectedLabel = null;
+
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
     private final LruCache<String, Bitmap> cache = new LruCache<>(30);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private PostAdapter adapter;
+
+    private HomeAdapter adapter;
     private SwipeRefreshLayout refresh;
     private EditText searchBox;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().hide();
+        }
         setContentView(R.layout.activity_main);
 
         refresh = findViewById(R.id.refresh);
         searchBox = findViewById(R.id.searchBox);
         RecyclerView list = findViewById(R.id.list);
         list.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new PostAdapter();
+        adapter = new HomeAdapter();
         list.setAdapter(adapter);
 
         refresh.setOnRefreshListener(this::load);
+
+        findViewById(R.id.btnSearch).setOnClickListener(v -> toggleSearch());
+        findViewById(R.id.btnProfile).setOnClickListener(v -> showSheet());
 
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override
@@ -87,6 +123,76 @@ public class MainActivity extends AppCompatActivity {
 
         refresh.setRefreshing(true);
         load();
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private void toggleSearch() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (searchBox.getVisibility() == View.VISIBLE) {
+            searchBox.setText("");
+            searchBox.setVisibility(View.GONE);
+            imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        } else {
+            searchBox.setVisibility(View.VISIBLE);
+            searchBox.requestFocus();
+            imm.showSoftInput(searchBox, 0);
+        }
+    }
+
+    private void openPage(String url, String title) {
+        Intent i = new Intent(this, PostActivity.class);
+        i.putExtra("url", url);
+        i.putExtra("title", title);
+        startActivity(i);
+    }
+
+    private void openOutside(Intent intent) {
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No app found to open this", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showSheet() {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        View v = getLayoutInflater().inflate(R.layout.sheet_actions, null);
+        d.setContentView(v);
+
+        v.findViewById(R.id.closeBtn).setOnClickListener(x -> d.dismiss());
+        v.findViewById(R.id.rowMail).setOnClickListener(x -> {
+            d.dismiss();
+            Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + EMAIL));
+            openOutside(i);
+        });
+        v.findViewById(R.id.rowInstagram).setOnClickListener(x -> {
+            d.dismiss();
+            openOutside(new Intent(Intent.ACTION_VIEW, Uri.parse(INSTAGRAM)));
+        });
+        v.findViewById(R.id.rowContact).setOnClickListener(x -> {
+            d.dismiss();
+            openPage(CONTACT_URL, "Contact");
+        });
+        v.findViewById(R.id.rowAbout).setOnClickListener(x -> {
+            d.dismiss();
+            openPage(ABOUT_URL, "About");
+        });
+        v.findViewById(R.id.rowBooks).setOnClickListener(x -> {
+            d.dismiss();
+            Toast.makeText(this, "Books are coming soon", Toast.LENGTH_SHORT).show();
+        });
+
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+        }
+        d.show();
     }
 
     private void load() {
@@ -108,6 +214,7 @@ public class MainActivity extends AppCompatActivity {
 
                 JSONObject feed = new JSONObject(sb.toString()).getJSONObject("feed");
                 final List<Post> result = new ArrayList<>();
+                final List<String> resultLabels = new ArrayList<>();
                 if (feed.has("entry")) {
                     JSONArray entries = feed.getJSONArray("entry");
                     for (int i = 0; i < entries.length(); i++) {
@@ -121,6 +228,16 @@ public class MainActivity extends AppCompatActivity {
                                     .replace("/s72-c/", "/w640-h360-c/")
                                     .replace("=s72-c", "=w640-h360-c");
                             p.image = img;
+                        }
+                        if (e.has("category")) {
+                            JSONArray cats = e.getJSONArray("category");
+                            for (int k = 0; k < cats.length(); k++) {
+                                String term = cats.getJSONObject(k).getString("term");
+                                p.labels.add(term);
+                                if (!resultLabels.contains(term)) {
+                                    resultLabels.add(term);
+                                }
+                            }
                         }
                         JSONArray links = e.getJSONArray("link");
                         for (int j = 0; j < links.length(); j++) {
@@ -137,6 +254,11 @@ public class MainActivity extends AppCompatActivity {
                 handler.post(() -> {
                     all.clear();
                     all.addAll(result);
+                    labels.clear();
+                    labels.addAll(resultLabels);
+                    if (selectedLabel != null && !labels.contains(selectedLabel)) {
+                        selectedLabel = null;
+                    }
                     filter();
                     refresh.setRefreshing(false);
                 });
@@ -155,7 +277,9 @@ public class MainActivity extends AppCompatActivity {
         String q = searchBox.getText().toString().trim().toLowerCase();
         shown.clear();
         for (Post p : all) {
-            if (q.isEmpty() || p.title.toLowerCase().contains(q)) {
+            boolean labelOk = selectedLabel == null || p.labels.contains(selectedLabel);
+            boolean textOk = q.isEmpty() || p.title.toLowerCase().contains(q);
+            if (labelOk && textOk) {
                 shown.add(p);
             }
         }
@@ -185,32 +309,121 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    class PostAdapter extends RecyclerView.Adapter<PostAdapter.VH> {
+    private TextView makeChip(String label, boolean selected) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(14);
+        t.setTypeface(t.getTypeface(), Typeface.BOLD);
+        t.setPadding(dp(18), dp(10), dp(18), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(22));
+        bg.setColor(selected ? 0xFFE3B341 : 0xFF262936);
+        t.setBackground(bg);
+        t.setTextColor(selected ? 0xFF1A1405 : 0xFFF2F2F5);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, dp(8), 0);
+        t.setLayoutParams(lp);
+        return t;
+    }
 
-        class VH extends RecyclerView.ViewHolder {
-            ImageView image;
-            TextView title;
-            TextView date;
+    private void bindStory(View v) {
+        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        String g = h < 12 ? "Good morning" : (h < 17 ? "Good afternoon" : "Good evening");
+        ((TextView) v.findViewById(R.id.greeting)).setText(g);
+        String d = new SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH)
+                .format(new Date()).toUpperCase(Locale.ENGLISH);
+        ((TextView) v.findViewById(R.id.dateText)).setText(d);
+        v.findViewById(R.id.btnStory).setOnClickListener(x -> openPage(ABOUT_URL, "My story"));
+    }
 
-            VH(View v) {
-                super(v);
-                image = v.findViewById(R.id.image);
-                title = v.findViewById(R.id.title);
-                date = v.findViewById(R.id.date);
+    private void bindChips(View v) {
+        LinearLayout row = v.findViewById(R.id.chipRow);
+        row.removeAllViews();
+        TextView all = makeChip("All", selectedLabel == null);
+        all.setOnClickListener(x -> {
+            selectedLabel = null;
+            filter();
+        });
+        row.addView(all);
+        for (final String label : labels) {
+            TextView chip = makeChip(label, label.equals(selectedLabel));
+            chip.setOnClickListener(x -> {
+                selectedLabel = label;
+                filter();
+            });
+            row.addView(chip);
+        }
+    }
+
+    private String sectionTitle() {
+        if (searchBox.getText().toString().trim().length() > 0) {
+            return "Search results";
+        }
+        if (selectedLabel != null) {
+            return selectedLabel;
+        }
+        return "New posts";
+    }
+
+    class SimpleVH extends RecyclerView.ViewHolder {
+        SimpleVH(View v) {
+            super(v);
+        }
+    }
+
+    class PostVH extends RecyclerView.ViewHolder {
+        ImageView image;
+        TextView title;
+        TextView date;
+
+        PostVH(View v) {
+            super(v);
+            image = v.findViewById(R.id.image);
+            title = v.findViewById(R.id.title);
+            date = v.findViewById(R.id.date);
+        }
+    }
+
+    class HomeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+
+        @Override
+        public int getItemViewType(int position) {
+            if (position < HEADER_COUNT) {
+                return position;
             }
+            return T_POST;
         }
 
         @NonNull
         @Override
-        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View v = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_post, parent, false);
-            return new VH(v);
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            LayoutInflater inf = LayoutInflater.from(parent.getContext());
+            if (type == T_STORY) {
+                return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
+            } else if (type == T_CHIPS) {
+                return new SimpleVH(inf.inflate(R.layout.item_chips, parent, false));
+            } else if (type == T_SECTION) {
+                return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
+            }
+            return new PostVH(inf.inflate(R.layout.item_post, parent, false));
         }
 
         @Override
-        public void onBindViewHolder(@NonNull VH holder, int position) {
-            final Post p = shown.get(position);
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            int type = getItemViewType(position);
+            if (type == T_STORY) {
+                bindStory(holder.itemView);
+            } else if (type == T_CHIPS) {
+                bindChips(holder.itemView);
+            } else if (type == T_SECTION) {
+                ((TextView) holder.itemView).setText(sectionTitle());
+            } else {
+                bindPost((PostVH) holder, shown.get(position - HEADER_COUNT));
+            }
+        }
+
+        private void bindPost(PostVH holder, final Post p) {
             holder.title.setText(p.title);
             holder.date.setText(p.date);
 
@@ -228,17 +441,12 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
 
-            holder.itemView.setOnClickListener(v -> {
-                Intent i = new Intent(MainActivity.this, PostActivity.class);
-                i.putExtra("url", p.url);
-                i.putExtra("title", p.title);
-                startActivity(i);
-            });
+            holder.itemView.setOnClickListener(v -> openPage(p.url, p.title));
         }
 
         @Override
         public int getItemCount() {
-            return shown.size();
+            return HEADER_COUNT + shown.size();
         }
     }
 }
