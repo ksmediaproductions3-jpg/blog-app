@@ -51,6 +51,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -61,6 +63,9 @@ public class MainActivity extends AppCompatActivity {
     private static final String EMAIL = "sudhakarkotha65@gmail.com";
     private static final String INSTAGRAM = "https://instagram.com/inchristsudhakar";
     private static final String FAV_LABEL = "favourite";
+
+    private static final Pattern IMG = Pattern.compile(
+            "<img[^>]+src\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
 
     private static final int T_STORY = 0;
     private static final int T_FAV_TITLE = 1;
@@ -74,7 +79,6 @@ public class MainActivity extends AppCompatActivity {
         String date;
         String url;
         String image;
-        String imageSmall;
         boolean favourite = false;
         List<String> labels = new ArrayList<>();
     }
@@ -85,10 +89,11 @@ public class MainActivity extends AppCompatActivity {
     private final List<String> labels = new ArrayList<>();
     private final List<Integer> rows = new ArrayList<>();
     private int headerCount = 0;
+    private int imageHeight = 0;
     private String selectedLabel = null;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(6);
+    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
     private final LruCache<String, Bitmap> cache =
             new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 1024 / 6)) {
                 @Override
@@ -109,6 +114,8 @@ public class MainActivity extends AppCompatActivity {
             getSupportActionBar().hide();
         }
         setContentView(R.layout.activity_main);
+
+        imageHeight = (getResources().getDisplayMetrics().widthPixels - dp(40)) * 9 / 16;
 
         refresh = findViewById(R.id.refresh);
         searchBox = findViewById(R.id.searchBox);
@@ -211,6 +218,20 @@ public class MainActivity extends AppCompatActivity {
         d.show();
     }
 
+    private static String bigger(String u) {
+        if (u == null) {
+            return null;
+        }
+        u = u.replace("&amp;", "&").replace("http://", "https://");
+        if (!u.contains("googleusercontent.com") && !u.contains("blogspot.com")
+                && !u.contains("bp.blogspot")) {
+            return u;
+        }
+        String r = u.replaceAll("/(s\\d+|w\\d+-h\\d+|w\\d+|h\\d+)(-[a-z0-9]+)*/", "/s1200/");
+        r = r.replaceAll("=(s\\d+|w\\d+-h\\d+)(-[a-z0-9]+)*$", "=s1200");
+        return r;
+    }
+
     private void load() {
         executor.execute(() -> {
             try {
@@ -238,14 +259,24 @@ public class MainActivity extends AppCompatActivity {
                         Post p = new Post();
                         p.title = e.getJSONObject("title").getString("$t");
                         p.date = e.getJSONObject("published").getString("$t").substring(0, 10);
-                        if (e.has("media$thumbnail")) {
-                            String raw = e.getJSONObject("media$thumbnail").getString("url")
-                                    .replace("http://", "https://");
-                            p.image = raw.replace("/s72-c/", "/w1000-h600-c/")
-                                    .replace("=s72-c", "=w1000-h600-c");
-                            p.imageSmall = raw.replace("/s72-c/", "/w700-h400-c/")
-                                    .replace("=s72-c", "=w700-h400-c");
+
+                        String raw = null;
+                        if (e.has("content")) {
+                            String html = e.getJSONObject("content").getString("$t");
+                            Matcher m = IMG.matcher(html);
+                            while (m.find()) {
+                                String s = m.group(1);
+                                if (s.startsWith("http")) {
+                                    raw = s;
+                                    break;
+                                }
+                            }
                         }
+                        if (raw == null && e.has("media$thumbnail")) {
+                            raw = e.getJSONObject("media$thumbnail").getString("url");
+                        }
+                        p.image = bigger(raw);
+
                         if (e.has("category")) {
                             JSONArray cats = e.getJSONArray("category");
                             for (int k = 0; k < cats.length(); k++) {
@@ -322,12 +353,12 @@ public class MainActivity extends AppCompatActivity {
         imageExecutor.execute(() -> {
             try {
                 File file = new File(getCacheDir(),
-                        "img_" + Integer.toHexString(url.hashCode()) + "_" + url.length());
+                        "pic_" + Integer.toHexString(url.hashCode()) + "_" + url.length());
                 if (!file.exists()) {
                     File tmp = new File(file.getPath() + ".tmp");
                     HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                     c.setConnectTimeout(15000);
-                    c.setReadTimeout(15000);
+                    c.setReadTimeout(20000);
                     InputStream in = c.getInputStream();
                     FileOutputStream out = new FileOutputStream(tmp);
                     byte[] buf = new byte[8192];
@@ -342,7 +373,16 @@ public class MainActivity extends AppCompatActivity {
                         tmp.delete();
                     }
                 }
-                final Bitmap bmp = BitmapFactory.decodeFile(file.getPath());
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(file.getPath(), bounds);
+                int sample = 1;
+                while (bounds.outWidth / (sample * 2) >= 1200) {
+                    sample *= 2;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                final Bitmap bmp = BitmapFactory.decodeFile(file.getPath(), opts);
                 if (bmp != null) {
                     cache.put(url, bmp);
                     handler.post(() -> {
@@ -361,6 +401,8 @@ public class MainActivity extends AppCompatActivity {
     private void showImage(ImageView view, String image) {
         view.animate().cancel();
         view.setAlpha(1f);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setBackgroundColor(0xFF1A1C24);
         view.setTag(image);
         if (image == null) {
             view.setImageDrawable(null);
@@ -410,7 +452,7 @@ public class MainActivity extends AppCompatActivity {
             ImageView img = card.findViewById(R.id.favImage);
             TextView t = card.findViewById(R.id.favTitle);
             t.setText(p.title);
-            showImage(img, p.imageSmall);
+            showImage(img, p.image);
             card.setOnClickListener(x -> openPage(p.url, p.title));
             row.addView(card);
         }
@@ -516,6 +558,11 @@ public class MainActivity extends AppCompatActivity {
                 holder.image.setVisibility(View.GONE);
             } else {
                 holder.image.setVisibility(View.VISIBLE);
+                ViewGroup.LayoutParams lp = holder.image.getLayoutParams();
+                if (lp.height != imageHeight) {
+                    lp.height = imageHeight;
+                    holder.image.setLayoutParams(lp);
+                }
                 showImage(holder.image, p.image);
             }
             holder.itemView.setOnClickListener(v -> openPage(p.url, p.title));
