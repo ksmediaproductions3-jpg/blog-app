@@ -1,0 +1,40 @@
+name: Fix folders 4
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move files to the right places
+        run: |
+          R=app/src/main/res
+          TARGETS="
+          $R/layout/item_fav_card.xml
+          $R/layout/item_fav_row.xml
+          "
+          for t in $TARGETS; do
+            if [ ! -f "$t" ]; then
+              name=$(basename "$t")
+              found=$(find . -type f -name "$name" -not -path "./.git/*" | head -n 1)
+              if [ -n "$found" ]; then
+                mkdir -p "$(dirname "$t")"
+                git mv -f "$found" "$t"
+                echo "Moved $found to $t"
+              fi
+            fi
+          done
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix file locations 4" || echo "Nothing to change"
+          git push
+          missing=0
+          for t in $TARGETS; do
+            if [ ! -f "$t" ]; then
+              echo "MISSING: $t"
+              missing=1
+            fi
+          done
+          exit $missing
