@@ -1,0 +1,52 @@
+name: Fix folders 3
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move files to the right places
+        run: |
+          R=app/src/main/res
+          TARGETS="
+          $R/values/dark_colors.xml
+          $R/values/themes.xml
+          $R/drawable/bg_card_dark.xml
+          $R/drawable/bg_circle.xml
+          $R/drawable/bg_sheet.xml
+          $R/drawable/bg_button_gold.xml
+          $R/drawable/bg_row.xml
+          $R/drawable/profile.jpg
+          $R/layout/item_story.xml
+          $R/layout/item_chips.xml
+          $R/layout/item_section.xml
+          $R/layout/sheet_actions.xml
+          $R/layout/item_post.xml
+          $R/layout/activity_main.xml
+          "
+          for t in $TARGETS; do
+            if [ ! -f "$t" ]; then
+              name=$(basename "$t")
+              found=$(find . -type f -name "$name" -not -path "./.git/*" | head -n 1)
+              if [ -n "$found" ]; then
+                mkdir -p "$(dirname "$t")"
+                git mv -f "$found" "$t"
+                echo "Moved $found to $t"
+              fi
+            fi
+          done
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix file locations 3" || echo "Nothing to change"
+          git push
+          missing=0
+          for t in $TARGETS; do
+            if [ ! -f "$t" ]; then
+              echo "MISSING: $t"
+              missing=1
+            fi
+          done
+          exit $missing
