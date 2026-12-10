@@ -59,29 +59,35 @@ public class MainActivity extends AppCompatActivity {
     private static final String CONTACT_URL = BLOG + "/p/contact.html";
     private static final String EMAIL = "sudhakarkotha65@gmail.com";
     private static final String INSTAGRAM = "https://instagram.com/inchristsudhakar";
+    private static final String FAV_LABEL = "favourite";
 
     private static final int T_STORY = 0;
-    private static final int T_CHIPS = 1;
-    private static final int T_SECTION = 2;
-    private static final int T_POST = 3;
-    private static final int HEADER_COUNT = 3;
+    private static final int T_FAV_TITLE = 1;
+    private static final int T_FAV_ROW = 2;
+    private static final int T_CHIPS = 3;
+    private static final int T_SECTION = 4;
+    private static final int T_POST = 5;
 
     static class Post {
         String title;
         String date;
         String url;
         String image;
+        boolean favourite = false;
         List<String> labels = new ArrayList<>();
     }
 
     private final List<Post> all = new ArrayList<>();
     private final List<Post> shown = new ArrayList<>();
+    private final List<Post> favourites = new ArrayList<>();
     private final List<String> labels = new ArrayList<>();
+    private final List<Integer> rows = new ArrayList<>();
+    private int headerCount = 0;
     private String selectedLabel = null;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
-    private final LruCache<String, Bitmap> cache = new LruCache<>(30);
+    private final LruCache<String, Bitmap> cache = new LruCache<>(40);
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private HomeAdapter adapter;
@@ -121,6 +127,7 @@ public class MainActivity extends AppCompatActivity {
             public void afterTextChanged(Editable s) { }
         });
 
+        filter();
         refresh.setRefreshing(true);
         load();
     }
@@ -234,7 +241,9 @@ public class MainActivity extends AppCompatActivity {
                             for (int k = 0; k < cats.length(); k++) {
                                 String term = cats.getJSONObject(k).getString("term");
                                 p.labels.add(term);
-                                if (!resultLabels.contains(term)) {
+                                if (FAV_LABEL.equalsIgnoreCase(term)) {
+                                    p.favourite = true;
+                                } else if (!resultLabels.contains(term)) {
                                     resultLabels.add(term);
                                 }
                             }
@@ -276,13 +285,26 @@ public class MainActivity extends AppCompatActivity {
     private void filter() {
         String q = searchBox.getText().toString().trim().toLowerCase();
         shown.clear();
+        favourites.clear();
         for (Post p : all) {
+            if (p.favourite) {
+                favourites.add(p);
+            }
             boolean labelOk = selectedLabel == null || p.labels.contains(selectedLabel);
             boolean textOk = q.isEmpty() || p.title.toLowerCase().contains(q);
             if (labelOk && textOk) {
                 shown.add(p);
             }
         }
+        rows.clear();
+        rows.add(T_STORY);
+        if (!favourites.isEmpty() && selectedLabel == null && q.isEmpty()) {
+            rows.add(T_FAV_TITLE);
+            rows.add(T_FAV_ROW);
+        }
+        rows.add(T_CHIPS);
+        rows.add(T_SECTION);
+        headerCount = rows.size();
         adapter.notifyDataSetChanged();
     }
 
@@ -307,6 +329,21 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception ignored) {
             }
         });
+    }
+
+    private void showImage(ImageView view, String image) {
+        view.setTag(image);
+        if (image == null) {
+            view.setImageDrawable(null);
+            return;
+        }
+        Bitmap cached = cache.get(image);
+        if (cached != null) {
+            view.setImageBitmap(cached);
+        } else {
+            view.setImageDrawable(null);
+            loadImage(image, view);
+        }
     }
 
     private TextView makeChip(String label, boolean selected) {
@@ -337,15 +374,30 @@ public class MainActivity extends AppCompatActivity {
         v.findViewById(R.id.btnStory).setOnClickListener(x -> openPage(ABOUT_URL, "My story"));
     }
 
+    private void bindFavRow(View v) {
+        LinearLayout row = v.findViewById(R.id.favRow);
+        row.removeAllViews();
+        LayoutInflater inf = LayoutInflater.from(this);
+        for (final Post p : favourites) {
+            View card = inf.inflate(R.layout.item_fav_card, row, false);
+            ImageView img = card.findViewById(R.id.favImage);
+            TextView t = card.findViewById(R.id.favTitle);
+            t.setText(p.title);
+            showImage(img, p.image);
+            card.setOnClickListener(x -> openPage(p.url, p.title));
+            row.addView(card);
+        }
+    }
+
     private void bindChips(View v) {
         LinearLayout row = v.findViewById(R.id.chipRow);
         row.removeAllViews();
-        TextView all = makeChip("All", selectedLabel == null);
-        all.setOnClickListener(x -> {
+        TextView allChip = makeChip("All", selectedLabel == null);
+        allChip.setOnClickListener(x -> {
             selectedLabel = null;
             filter();
         });
-        row.addView(all);
+        row.addView(allChip);
         for (final String label : labels) {
             TextView chip = makeChip(label, label.equals(selectedLabel));
             chip.setOnClickListener(x -> {
@@ -389,8 +441,8 @@ public class MainActivity extends AppCompatActivity {
 
         @Override
         public int getItemViewType(int position) {
-            if (position < HEADER_COUNT) {
-                return position;
+            if (position < headerCount) {
+                return rows.get(position);
             }
             return T_POST;
         }
@@ -401,10 +453,12 @@ public class MainActivity extends AppCompatActivity {
             LayoutInflater inf = LayoutInflater.from(parent.getContext());
             if (type == T_STORY) {
                 return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
+            } else if (type == T_FAV_TITLE || type == T_SECTION) {
+                return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
+            } else if (type == T_FAV_ROW) {
+                return new SimpleVH(inf.inflate(R.layout.item_fav_row, parent, false));
             } else if (type == T_CHIPS) {
                 return new SimpleVH(inf.inflate(R.layout.item_chips, parent, false));
-            } else if (type == T_SECTION) {
-                return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
             }
             return new PostVH(inf.inflate(R.layout.item_post, parent, false));
         }
@@ -414,39 +468,35 @@ public class MainActivity extends AppCompatActivity {
             int type = getItemViewType(position);
             if (type == T_STORY) {
                 bindStory(holder.itemView);
+            } else if (type == T_FAV_TITLE) {
+                ((TextView) holder.itemView).setText("Favourite posts");
+            } else if (type == T_FAV_ROW) {
+                bindFavRow(holder.itemView);
             } else if (type == T_CHIPS) {
                 bindChips(holder.itemView);
             } else if (type == T_SECTION) {
                 ((TextView) holder.itemView).setText(sectionTitle());
             } else {
-                bindPost((PostVH) holder, shown.get(position - HEADER_COUNT));
+                bindPost((PostVH) holder, shown.get(position - headerCount));
             }
         }
 
         private void bindPost(PostVH holder, final Post p) {
             holder.title.setText(p.title);
             holder.date.setText(p.date);
-
-            holder.image.setTag(p.image);
             if (p.image == null) {
+                holder.image.setTag(null);
                 holder.image.setVisibility(View.GONE);
             } else {
                 holder.image.setVisibility(View.VISIBLE);
-                Bitmap cached = cache.get(p.image);
-                if (cached != null) {
-                    holder.image.setImageBitmap(cached);
-                } else {
-                    holder.image.setImageDrawable(null);
-                    loadImage(p.image, holder.image);
-                }
+                showImage(holder.image, p.image);
             }
-
             holder.itemView.setOnClickListener(v -> openPage(p.url, p.title));
         }
 
         @Override
         public int getItemCount() {
-            return HEADER_COUNT + shown.size();
+            return headerCount + shown.size();
         }
     }
 }
