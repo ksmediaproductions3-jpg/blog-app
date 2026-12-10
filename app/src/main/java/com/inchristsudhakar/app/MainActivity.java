@@ -38,13 +38,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -73,6 +74,7 @@ public class MainActivity extends AppCompatActivity {
         String date;
         String url;
         String image;
+        String imageSmall;
         boolean favourite = false;
         List<String> labels = new ArrayList<>();
     }
@@ -86,8 +88,14 @@ public class MainActivity extends AppCompatActivity {
     private String selectedLabel = null;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
-    private final LruCache<String, Bitmap> cache = new LruCache<>(40);
+    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(6);
+    private final LruCache<String, Bitmap> cache =
+            new LruCache<String, Bitmap>((int) (Runtime.getRuntime().maxMemory() / 1024 / 6)) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value.getByteCount() / 1024;
+                }
+            };
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private HomeAdapter adapter;
@@ -230,11 +238,12 @@ public class MainActivity extends AppCompatActivity {
                         p.title = e.getJSONObject("title").getString("$t");
                         p.date = e.getJSONObject("published").getString("$t").substring(0, 10);
                         if (e.has("media$thumbnail")) {
-                            String img = e.getJSONObject("media$thumbnail").getString("url");
-                            img = img.replace("http://", "https://")
-                                    .replace("/s72-c/", "/w640-h360-c/")
-                                    .replace("=s72-c", "=w640-h360-c");
-                            p.image = img;
+                            String raw = e.getJSONObject("media$thumbnail").getString("url")
+                                    .replace("http://", "https://");
+                            p.image = raw.replace("/s72-c/", "/w1000-h600-c/")
+                                    .replace("=s72-c", "=w1000-h600-c");
+                            p.imageSmall = raw.replace("/s72-c/", "/w700-h400-c/")
+                                    .replace("=s72-c", "=w700-h400-c");
                         }
                         if (e.has("category")) {
                             JSONArray cats = e.getJSONArray("category");
@@ -311,18 +320,35 @@ public class MainActivity extends AppCompatActivity {
     private void loadImage(final String url, final ImageView view) {
         imageExecutor.execute(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(15000);
-                InputStream in = c.getInputStream();
-                final Bitmap bmp = BitmapFactory.decodeStream(in);
-                in.close();
-                c.disconnect();
+                File file = new File(getCacheDir(),
+                        "img_" + Integer.toHexString(url.hashCode()) + "_" + url.length());
+                if (!file.exists()) {
+                    File tmp = new File(file.getPath() + ".tmp");
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(15000);
+                    InputStream in = c.getInputStream();
+                    FileOutputStream out = new FileOutputStream(tmp);
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                    out.close();
+                    in.close();
+                    c.disconnect();
+                    if (!tmp.renameTo(file)) {
+                        tmp.delete();
+                    }
+                }
+                final Bitmap bmp = BitmapFactory.decodeFile(file.getPath());
                 if (bmp != null) {
                     cache.put(url, bmp);
                     handler.post(() -> {
                         if (url.equals(view.getTag())) {
                             view.setImageBitmap(bmp);
+                            view.setAlpha(0f);
+                            view.animate().alpha(1f).setDuration(220).start();
                         }
                     });
                 }
@@ -332,6 +358,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showImage(ImageView view, String image) {
+        view.animate().cancel();
+        view.setAlpha(1f);
         view.setTag(image);
         if (image == null) {
             view.setImageDrawable(null);
@@ -365,9 +393,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void bindStory(View v) {
-        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String g = h < 12 ? "Good morning" : (h < 17 ? "Good afternoon" : "Good evening");
-        ((TextView) v.findViewById(R.id.greeting)).setText(g);
+        ((TextView) v.findViewById(R.id.greeting)).setText("As He is, so am I");
         String d = new SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH)
                 .format(new Date()).toUpperCase(Locale.ENGLISH);
         ((TextView) v.findViewById(R.id.dateText)).setText(d);
@@ -383,7 +409,7 @@ public class MainActivity extends AppCompatActivity {
             ImageView img = card.findViewById(R.id.favImage);
             TextView t = card.findViewById(R.id.favTitle);
             t.setText(p.title);
-            showImage(img, p.image);
+            showImage(img, p.imageSmall);
             card.setOnClickListener(x -> openPage(p.url, p.title));
             row.addView(card);
         }
