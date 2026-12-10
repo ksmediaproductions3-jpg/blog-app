@@ -138,6 +138,7 @@ public class MainActivity extends AppCompatActivity {
         filter();
         refresh.setRefreshing(true);
         load();
+        UpdateChecker.check(this);
     }
 
     private int dp(int v) {
