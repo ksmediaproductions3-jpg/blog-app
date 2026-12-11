@@ -24,6 +24,7 @@ public class PostActivity extends AppCompatActivity {
 
     private WebView web;
     private TextView btnTheme;
+    private TextView btnSave;
     private MainActivity.Post post;
     private String url;
     private String shareTitle;
@@ -97,14 +98,18 @@ public class PostActivity extends AppCompatActivity {
         findViewById(R.id.btnBigger).setOnClickListener(v -> changeZoom(10));
 
         btnTheme = findViewById(R.id.btnTheme);
+        btnSave = findViewById(R.id.btnSave);
         boolean reader = post != null && post.html != null && post.html.length() > 0;
         if (reader) {
             updateThemeButton();
             btnTheme.setOnClickListener(v -> toggleTheme());
+            updateSaveButton();
+            btnSave.setOnClickListener(v -> toggleSave());
             web.setBackgroundColor(dark ? 0xFF0E0F14 : 0xFFFFFFFF);
             loadReader();
         } else {
             btnTheme.setVisibility(View.GONE);
+            btnSave.setVisibility(View.GONE);
             if (url != null && url.startsWith("https://")) {
                 web.loadUrl(url);
             }
@@ -117,6 +122,21 @@ public class PostActivity extends AppCompatActivity {
 
     private void updateThemeButton() {
         btnTheme.setText(dark ? "Light" : "Dark");
+    }
+
+    private void updateSaveButton() {
+        btnSave.setText(SavedStore.isSaved(this, url) ? "Saved \u2713" : "Save");
+    }
+
+    private void toggleSave() {
+        if (SavedStore.isSaved(this, url)) {
+            SavedStore.remove(this, url);
+            Toast.makeText(this, "Removed from saved posts", Toast.LENGTH_SHORT).show();
+        } else {
+            SavedStore.save(this, post);
+            Toast.makeText(this, "Saved for later", Toast.LENGTH_SHORT).show();
+        }
+        updateSaveButton();
     }
 
     private void toggleTheme() {
