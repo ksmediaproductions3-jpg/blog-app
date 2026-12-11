@@ -30,7 +30,21 @@
             android:gravity="center"
             android:text="Share"
             android:textColor="@color/c_gold"
-            android:textSize="15sp"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnSave"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="Save"
+            android:textColor="@color/c_gold"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -72,7 +86,7 @@
             android:gravity="center"
             android:text="Light"
             android:textColor="@color/c_gold"
-            android:textSize="15sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
