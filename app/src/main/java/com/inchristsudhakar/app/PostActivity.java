@@ -172,20 +172,6 @@ public class PostActivity extends AppCompatActivity {
         if (dark) {
             sb.append("body *{color:").append(fg).append(" !important;}");
 
-            String[] hl = {
-                    "[style*='background-color:#']", "[style*='background-color: #']",
-                    "[style*='background-color:rgb']", "[style*='background-color: rgb']",
-                    "[style*='background:#']", "[style*='background: #']",
-                    "[style*='background-color:yellow']", "[style*='background-color: yellow']",
-                    "[style*='background:yellow']", "[style*='background: yellow']"
-            };
-            StringBuilder hlList = new StringBuilder();
-            for (String h : hl) {
-                hlList.append(h).append(',').append(h).append(" *,");
-            }
-            hlList.append("mark,mark *");
-            sb.append(hlList).append("{color:#111111 !important;}");
-
             String[] white = {
                     "#ffffff", "#fff;", "rgb(255, 255, 255)", "rgb(255,255,255)",
                     "background-color: white", "background-color:white"
@@ -206,6 +192,28 @@ public class PostActivity extends AppCompatActivity {
         sb.append("<h1 class='t'>").append(TextUtils.htmlEncode(post.title)).append("</h1>");
         sb.append("<div class='m'>").append(post.date).append("</div>");
         sb.append(body);
+
+        if (dark) {
+            sb.append("<script>");
+            sb.append("(function(){");
+            sb.append("function lum(c){var m=c.match(/[0-9.]+/g);");
+            sb.append("if(!m||m.length<3)return null;");
+            sb.append("var a=m.length>3?parseFloat(m[3]):1;if(a===0)return null;");
+            sb.append("return(0.299*m[0]+0.587*m[1]+0.114*m[2])/255;}");
+            sb.append("var els=document.body.getElementsByTagName('*');");
+            sb.append("for(var i=0;i<els.length;i++){");
+            sb.append("var e=els[i];");
+            sb.append("var l=lum(getComputedStyle(e).backgroundColor);");
+            sb.append("if(l!==null){");
+            sb.append("var col=l>0.5?'#111111':'#F2F2F5';");
+            sb.append("e.style.setProperty('color',col,'important');");
+            sb.append("var k=e.getElementsByTagName('*');");
+            sb.append("for(var j=0;j<k.length;j++){");
+            sb.append("k[j].style.setProperty('color',col,'important');}");
+            sb.append("}}})();");
+            sb.append("</script>");
+        }
+
         sb.append("</body></html>");
         return sb.toString();
     }
