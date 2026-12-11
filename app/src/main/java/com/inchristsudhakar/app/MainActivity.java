@@ -1,8 +1,10 @@
 package com.inchristsudhakar.app;
 
+import android.Manifest;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -10,6 +12,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -180,6 +183,8 @@ public class MainActivity extends AppCompatActivity {
         refresh.setRefreshing(true);
         load();
         UpdateChecker.check(this);
+        askNotificationPermission();
+        NewPostService.schedule(this);
     }
 
     @Override
@@ -198,6 +203,19 @@ public class MainActivity extends AppCompatActivity {
             setMode(MODE_HOME);
         } else {
             super.onBackPressed();
+        }
+    }
+
+    private void askNotificationPermission() {
+        android.content.SharedPreferences p = getSharedPreferences("notify", MODE_PRIVATE);
+        if (p.getBoolean("asked", false)) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            p.edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 77);
         }
     }
 
@@ -474,6 +492,9 @@ public class MainActivity extends AppCompatActivity {
                 labels.addAll(resultLabels);
                 if (selectedLabel != null && !labels.contains(selectedLabel)) {
                     selectedLabel = null;
+                }
+                if (!wasOffline && !result.isEmpty()) {
+                    NewPostService.markSeen(MainActivity.this, result.get(0).url);
                 }
                 filter();
                 refresh.setRefreshing(false);
