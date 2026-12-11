@@ -79,6 +79,7 @@ public class MainActivity extends AppCompatActivity {
         String date;
         String url;
         String image;
+        String html;
         boolean favourite = false;
         List<String> labels = new ArrayList<>();
     }
@@ -261,8 +262,9 @@ public class MainActivity extends AppCompatActivity {
                         p.date = e.getJSONObject("published").getString("$t").substring(0, 10);
 
                         String raw = null;
+                        String html = null;
                         if (e.has("content")) {
-                            String html = e.getJSONObject("content").getString("$t");
+                            html = e.getJSONObject("content").getString("$t");
                             Matcher m = IMG.matcher(html);
                             while (m.find()) {
                                 String s = m.group(1);
@@ -272,6 +274,7 @@ public class MainActivity extends AppCompatActivity {
                                 }
                             }
                         }
+                        p.html = html;
                         if (raw == null && e.has("media$thumbnail")) {
                             raw = e.getJSONObject("media$thumbnail").getString("url");
                         }
@@ -304,6 +307,9 @@ public class MainActivity extends AppCompatActivity {
                 handler.post(() -> {
                     all.clear();
                     all.addAll(result);
+                    for (Post p : result) {
+                        PostStore.POSTS.put(p.url, p);
+                    }
                     labels.clear();
                     labels.addAll(resultLabels);
                     if (selectedLabel != null && !labels.contains(selectedLabel)) {
