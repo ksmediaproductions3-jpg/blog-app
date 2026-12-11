@@ -38,7 +38,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -67,12 +69,18 @@ public class MainActivity extends AppCompatActivity {
     private static final Pattern IMG = Pattern.compile(
             "<img[^>]+src\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
 
+    private static final int MODE_HOME = 0;
+    private static final int MODE_TOPICS = 1;
+    private static final int MODE_FAVS = 2;
+    private static final int MODE_LIBRARY = 3;
+
     private static final int T_STORY = 0;
-    private static final int T_FAV_TITLE = 1;
+    private static final int T_SECTION = 1;
     private static final int T_FAV_ROW = 2;
     private static final int T_CHIPS = 3;
-    private static final int T_SECTION = 4;
-    private static final int T_POST = 5;
+    private static final int T_POST = 4;
+    private static final int T_TOPIC = 5;
+    private static final int T_NOTE = 6;
 
     static class Post {
         String title;
@@ -84,12 +92,25 @@ public class MainActivity extends AppCompatActivity {
         List<String> labels = new ArrayList<>();
     }
 
+    static class Item {
+        final int type;
+        Post post;
+        String text;
+        String sub;
+        String label;
+
+        Item(int type) {
+            this.type = type;
+        }
+    }
+
     private final List<Post> all = new ArrayList<>();
     private final List<Post> shown = new ArrayList<>();
     private final List<Post> favourites = new ArrayList<>();
     private final List<String> labels = new ArrayList<>();
-    private final List<Integer> rows = new ArrayList<>();
-    private int headerCount = 0;
+    private final List<Item> items = new ArrayList<>();
+    private List<Post> savedPosts = new ArrayList<>();
+    private int mode = MODE_HOME;
     private int imageHeight = 0;
     private String selectedLabel = null;
 
@@ -105,8 +126,10 @@ public class MainActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private HomeAdapter adapter;
+    private RecyclerView list;
     private SwipeRefreshLayout refresh;
     private EditText searchBox;
+    private TextView[] tabs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -120,7 +143,7 @@ public class MainActivity extends AppCompatActivity {
 
         refresh = findViewById(R.id.refresh);
         searchBox = findViewById(R.id.searchBox);
-        RecyclerView list = findViewById(R.id.list);
+        list = findViewById(R.id.list);
         list.setLayoutManager(new LinearLayoutManager(this));
         adapter = new HomeAdapter();
         list.setAdapter(adapter);
@@ -129,6 +152,16 @@ public class MainActivity extends AppCompatActivity {
 
         findViewById(R.id.btnSearch).setOnClickListener(v -> toggleSearch());
         findViewById(R.id.btnProfile).setOnClickListener(v -> showSheet());
+
+        tabs = new TextView[]{
+                findViewById(R.id.tabHome), findViewById(R.id.tabTopics),
+                findViewById(R.id.tabFavs), findViewById(R.id.tabLibrary)
+        };
+        for (int i = 0; i < tabs.length; i++) {
+            final int m = i;
+            tabs[i].setOnClickListener(v -> setMode(m));
+        }
+        updateTabs();
 
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override
@@ -149,21 +182,78 @@ public class MainActivity extends AppCompatActivity {
         UpdateChecker.check(this);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mode == MODE_LIBRARY) {
+            refreshSaved();
+            filter();
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (mode != MODE_HOME) {
+            setMode(MODE_HOME);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void toggleSearch() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+    private void updateTabs() {
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i].setTextColor(i == mode ? 0xFFE3B341 : 0xFF9EA2B5);
+        }
+    }
+
+    private void refreshSaved() {
+        savedPosts = SavedStore.loadAll(this);
+        for (Post p : savedPosts) {
+            if (!PostStore.POSTS.containsKey(p.url)) {
+                PostStore.POSTS.put(p.url, p);
+            }
+        }
+    }
+
+    private void setMode(int m) {
+        if (m != MODE_HOME) {
+            closeSearch();
+        }
+        mode = m;
+        if (m == MODE_LIBRARY) {
+            refreshSaved();
+        }
+        updateTabs();
+        filter();
+        list.scrollToPosition(0);
+    }
+
+    private void closeSearch() {
         if (searchBox.getVisibility() == View.VISIBLE) {
             searchBox.setText("");
             searchBox.setVisibility(View.GONE);
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
-        } else {
-            searchBox.setVisibility(View.VISIBLE);
-            searchBox.requestFocus();
-            imm.showSoftInput(searchBox, 0);
         }
+    }
+
+    private void toggleSearch() {
+        if (searchBox.getVisibility() == View.VISIBLE) {
+            closeSearch();
+            return;
+        }
+        if (mode != MODE_HOME) {
+            setMode(MODE_HOME);
+        }
+        searchBox.setVisibility(View.VISIBLE);
+        searchBox.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        imm.showSoftInput(searchBox, 0);
     }
 
     private void openPage(String url, String title) {
@@ -233,100 +323,187 @@ public class MainActivity extends AppCompatActivity {
         return r;
     }
 
+    private String download() throws Exception {
+        URL url = new URL(FEED);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            sb.append(line);
+        }
+        reader.close();
+        conn.disconnect();
+        return sb.toString();
+    }
+
+    private File feedFile() {
+        return new File(getFilesDir(), "feed.json");
+    }
+
+    private void writeFeedCache(String json) {
+        try {
+            FileOutputStream out = new FileOutputStream(feedFile());
+            out.write(json.getBytes("UTF-8"));
+            out.close();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String readFeedCache() {
+        try {
+            File f = feedFile();
+            if (!f.exists()) {
+                return null;
+            }
+            FileInputStream in = new FileInputStream(f);
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                bo.write(buf, 0, n);
+            }
+            in.close();
+            return bo.toString("UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void parseFeed(String json, List<Post> result, List<String> resultLabels)
+            throws Exception {
+        JSONObject feed = new JSONObject(json).getJSONObject("feed");
+        if (!feed.has("entry")) {
+            return;
+        }
+        JSONArray entries = feed.getJSONArray("entry");
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject e = entries.getJSONObject(i);
+            Post p = new Post();
+            p.title = e.getJSONObject("title").getString("$t");
+            p.date = e.getJSONObject("published").getString("$t").substring(0, 10);
+
+            String raw = null;
+            String html = null;
+            if (e.has("content")) {
+                html = e.getJSONObject("content").getString("$t");
+                Matcher m = IMG.matcher(html);
+                while (m.find()) {
+                    String s = m.group(1);
+                    if (s.startsWith("http")) {
+                        raw = s;
+                        break;
+                    }
+                }
+            }
+            p.html = html;
+            if (raw == null && e.has("media$thumbnail")) {
+                raw = e.getJSONObject("media$thumbnail").getString("url");
+            }
+            p.image = bigger(raw);
+
+            if (e.has("category")) {
+                JSONArray cats = e.getJSONArray("category");
+                for (int k = 0; k < cats.length(); k++) {
+                    String term = cats.getJSONObject(k).getString("term");
+                    p.labels.add(term);
+                    if (FAV_LABEL.equalsIgnoreCase(term)) {
+                        p.favourite = true;
+                    } else if (!resultLabels.contains(term)) {
+                        resultLabels.add(term);
+                    }
+                }
+            }
+            JSONArray links = e.getJSONArray("link");
+            for (int j = 0; j < links.length(); j++) {
+                JSONObject l = links.getJSONObject(j);
+                if ("alternate".equals(l.getString("rel"))) {
+                    p.url = l.getString("href");
+                }
+            }
+            if (p.url != null) {
+                result.add(p);
+            }
+        }
+    }
+
     private void load() {
         executor.execute(() -> {
+            String json = null;
+            boolean offline = false;
             try {
-                URL url = new URL(FEED);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), "UTF-8"));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
-                }
-                reader.close();
-                conn.disconnect();
-
-                JSONObject feed = new JSONObject(sb.toString()).getJSONObject("feed");
-                final List<Post> result = new ArrayList<>();
-                final List<String> resultLabels = new ArrayList<>();
-                if (feed.has("entry")) {
-                    JSONArray entries = feed.getJSONArray("entry");
-                    for (int i = 0; i < entries.length(); i++) {
-                        JSONObject e = entries.getJSONObject(i);
-                        Post p = new Post();
-                        p.title = e.getJSONObject("title").getString("$t");
-                        p.date = e.getJSONObject("published").getString("$t").substring(0, 10);
-
-                        String raw = null;
-                        String html = null;
-                        if (e.has("content")) {
-                            html = e.getJSONObject("content").getString("$t");
-                            Matcher m = IMG.matcher(html);
-                            while (m.find()) {
-                                String s = m.group(1);
-                                if (s.startsWith("http")) {
-                                    raw = s;
-                                    break;
-                                }
-                            }
-                        }
-                        p.html = html;
-                        if (raw == null && e.has("media$thumbnail")) {
-                            raw = e.getJSONObject("media$thumbnail").getString("url");
-                        }
-                        p.image = bigger(raw);
-
-                        if (e.has("category")) {
-                            JSONArray cats = e.getJSONArray("category");
-                            for (int k = 0; k < cats.length(); k++) {
-                                String term = cats.getJSONObject(k).getString("term");
-                                p.labels.add(term);
-                                if (FAV_LABEL.equalsIgnoreCase(term)) {
-                                    p.favourite = true;
-                                } else if (!resultLabels.contains(term)) {
-                                    resultLabels.add(term);
-                                }
-                            }
-                        }
-                        JSONArray links = e.getJSONArray("link");
-                        for (int j = 0; j < links.length(); j++) {
-                            JSONObject l = links.getJSONObject(j);
-                            if ("alternate".equals(l.getString("rel"))) {
-                                p.url = l.getString("href");
-                            }
-                        }
-                        if (p.url != null) {
-                            result.add(p);
-                        }
-                    }
-                }
-                handler.post(() -> {
-                    all.clear();
-                    all.addAll(result);
-                    for (Post p : result) {
-                        PostStore.POSTS.put(p.url, p);
-                    }
-                    labels.clear();
-                    labels.addAll(resultLabels);
-                    if (selectedLabel != null && !labels.contains(selectedLabel)) {
-                        selectedLabel = null;
-                    }
-                    filter();
-                    refresh.setRefreshing(false);
-                });
+                json = download();
+                writeFeedCache(json);
             } catch (Exception ex) {
+                json = readFeedCache();
+                offline = true;
+            }
+            if (json == null) {
                 handler.post(() -> {
                     refresh.setRefreshing(false);
                     Toast.makeText(MainActivity.this,
                             "Could not load posts. Check your internet and pull down to retry.",
                             Toast.LENGTH_LONG).show();
                 });
+                return;
             }
+            final List<Post> result = new ArrayList<>();
+            final List<String> resultLabels = new ArrayList<>();
+            try {
+                parseFeed(json, result, resultLabels);
+            } catch (Exception ex) {
+                handler.post(() -> {
+                    refresh.setRefreshing(false);
+                    Toast.makeText(MainActivity.this,
+                            "Could not read the posts. Pull down to retry.",
+                            Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            final boolean wasOffline = offline;
+            handler.post(() -> {
+                all.clear();
+                all.addAll(result);
+                for (Post p : result) {
+                    PostStore.POSTS.put(p.url, p);
+                }
+                labels.clear();
+                labels.addAll(resultLabels);
+                if (selectedLabel != null && !labels.contains(selectedLabel)) {
+                    selectedLabel = null;
+                }
+                filter();
+                refresh.setRefreshing(false);
+                if (wasOffline) {
+                    Toast.makeText(MainActivity.this,
+                            "No internet. Showing your last saved copy.",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
         });
+    }
+
+    private Item textItem(int type, String text) {
+        Item i = new Item(type);
+        i.text = text;
+        return i;
+    }
+
+    private Item postItem(Post p) {
+        Item i = new Item(T_POST);
+        i.post = p;
+        return i;
+    }
+
+    private Item topicItem(String text, String sub, String label) {
+        Item i = new Item(T_TOPIC);
+        i.text = text;
+        i.sub = sub;
+        i.label = label;
+        return i;
     }
 
     private void filter() {
@@ -343,15 +520,57 @@ public class MainActivity extends AppCompatActivity {
                 shown.add(p);
             }
         }
-        rows.clear();
-        rows.add(T_STORY);
-        if (!favourites.isEmpty() && selectedLabel == null && q.isEmpty()) {
-            rows.add(T_FAV_TITLE);
-            rows.add(T_FAV_ROW);
+
+        items.clear();
+        if (mode == MODE_HOME) {
+            items.add(new Item(T_STORY));
+            if (!favourites.isEmpty() && selectedLabel == null && q.isEmpty()) {
+                items.add(textItem(T_SECTION, "Favourite posts"));
+                items.add(new Item(T_FAV_ROW));
+            }
+            items.add(new Item(T_CHIPS));
+            items.add(textItem(T_SECTION, sectionTitle()));
+            for (Post p : shown) {
+                items.add(postItem(p));
+            }
+            if (shown.isEmpty() && !all.isEmpty()) {
+                items.add(textItem(T_NOTE, "No posts found."));
+            }
+        } else if (mode == MODE_TOPICS) {
+            items.add(textItem(T_SECTION, "Topics"));
+            for (String label : labels) {
+                int count = 0;
+                for (Post p : all) {
+                    if (p.labels.contains(label)) {
+                        count++;
+                    }
+                }
+                items.add(topicItem(label, count + (count == 1 ? " post" : " posts"), label));
+            }
+            if (labels.isEmpty()) {
+                items.add(textItem(T_NOTE, "Topics will appear here."));
+            }
+        } else if (mode == MODE_FAVS) {
+            items.add(textItem(T_SECTION, "Favourite posts"));
+            for (Post p : favourites) {
+                items.add(postItem(p));
+            }
+            if (favourites.isEmpty()) {
+                items.add(textItem(T_NOTE, "No favourite posts yet."));
+            }
+        } else {
+            items.add(textItem(T_SECTION, "Saved for later"));
+            if (savedPosts.isEmpty()) {
+                items.add(textItem(T_NOTE,
+                        "Open any post and tap Save. It will stay here, even without internet."));
+            } else {
+                for (Post p : savedPosts) {
+                    items.add(postItem(p));
+                }
+            }
+            items.add(textItem(T_SECTION, "Books"));
+            items.add(topicItem("My books", "Coming soon", null));
         }
-        rows.add(T_CHIPS);
-        rows.add(T_SECTION);
-        headerCount = rows.size();
         adapter.notifyDataSetChanged();
     }
 
@@ -516,10 +735,7 @@ public class MainActivity extends AppCompatActivity {
 
         @Override
         public int getItemViewType(int position) {
-            if (position < headerCount) {
-                return rows.get(position);
-            }
-            return T_POST;
+            return items.get(position).type;
         }
 
         @NonNull
@@ -528,31 +744,46 @@ public class MainActivity extends AppCompatActivity {
             LayoutInflater inf = LayoutInflater.from(parent.getContext());
             if (type == T_STORY) {
                 return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
-            } else if (type == T_FAV_TITLE || type == T_SECTION) {
+            } else if (type == T_SECTION) {
                 return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
             } else if (type == T_FAV_ROW) {
                 return new SimpleVH(inf.inflate(R.layout.item_fav_row, parent, false));
             } else if (type == T_CHIPS) {
                 return new SimpleVH(inf.inflate(R.layout.item_chips, parent, false));
+            } else if (type == T_TOPIC) {
+                return new SimpleVH(inf.inflate(R.layout.item_topic, parent, false));
+            } else if (type == T_NOTE) {
+                return new SimpleVH(inf.inflate(R.layout.item_note, parent, false));
             }
             return new PostVH(inf.inflate(R.layout.item_post, parent, false));
         }
 
         @Override
         public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            int type = getItemViewType(position);
-            if (type == T_STORY) {
+            final Item it = items.get(position);
+            if (it.type == T_STORY) {
                 bindStory(holder.itemView);
-            } else if (type == T_FAV_TITLE) {
-                ((TextView) holder.itemView).setText("Favourite posts");
-            } else if (type == T_FAV_ROW) {
+            } else if (it.type == T_SECTION || it.type == T_NOTE) {
+                ((TextView) holder.itemView).setText(it.text);
+            } else if (it.type == T_FAV_ROW) {
                 bindFavRow(holder.itemView);
-            } else if (type == T_CHIPS) {
+            } else if (it.type == T_CHIPS) {
                 bindChips(holder.itemView);
-            } else if (type == T_SECTION) {
-                ((TextView) holder.itemView).setText(sectionTitle());
+            } else if (it.type == T_TOPIC) {
+                View v = holder.itemView;
+                ((TextView) v.findViewById(R.id.topicName)).setText(it.text);
+                ((TextView) v.findViewById(R.id.topicSub)).setText(it.sub);
+                v.setOnClickListener(x -> {
+                    if (it.label != null) {
+                        selectedLabel = it.label;
+                        setMode(MODE_HOME);
+                    } else {
+                        Toast.makeText(MainActivity.this, "Books are coming soon",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
             } else {
-                bindPost((PostVH) holder, shown.get(position - headerCount));
+                bindPost((PostVH) holder, it.post);
             }
         }
 
@@ -576,7 +807,7 @@ public class MainActivity extends AppCompatActivity {
 
         @Override
         public int getItemCount() {
-            return headerCount + shown.size();
+            return items.size();
         }
     }
 }
