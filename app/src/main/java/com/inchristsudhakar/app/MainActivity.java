@@ -295,6 +295,13 @@ public class MainActivity extends AppCompatActivity {
         View v = getLayoutInflater().inflate(R.layout.sheet_actions, null);
         d.setContentView(v);
 
+        try {
+            View booksRow = v.findViewById(R.id.rowBooks);
+            ViewGroup inner = (ViewGroup) ((ViewGroup) booksRow).getChildAt(1);
+            ((TextView) inner.getChildAt(1)).setText("Read and download my books");
+        } catch (Exception ignored) {
+        }
+
         v.findViewById(R.id.closeBtn).setOnClickListener(x -> d.dismiss());
         v.findViewById(R.id.rowMail).setOnClickListener(x -> {
             d.dismiss();
@@ -315,7 +322,7 @@ public class MainActivity extends AppCompatActivity {
         });
         v.findViewById(R.id.rowBooks).setOnClickListener(x -> {
             d.dismiss();
-            Toast.makeText(this, "Books are coming soon", Toast.LENGTH_SHORT).show();
+            startActivity(new Intent(MainActivity.this, BooksActivity.class));
         });
 
         Window w = d.getWindow();
@@ -590,7 +597,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
             items.add(textItem(T_SECTION, "Books"));
-            items.add(topicItem("My books", "Coming soon", null));
+            items.add(topicItem("My books", "Read and download my books", null));
         }
         adapter.notifyDataSetChanged();
     }
@@ -799,8 +806,7 @@ public class MainActivity extends AppCompatActivity {
                         selectedLabel = it.label;
                         setMode(MODE_HOME);
                     } else {
-                        Toast.makeText(MainActivity.this, "Books are coming soon",
-                                Toast.LENGTH_SHORT).show();
+                        startActivity(new Intent(MainActivity.this, BooksActivity.class));
                     }
                 });
             } else {
