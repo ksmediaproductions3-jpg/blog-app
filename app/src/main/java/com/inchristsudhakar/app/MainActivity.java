@@ -24,6 +24,8 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.Animation;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -84,6 +86,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int T_POST = 4;
     private static final int T_TOPIC = 5;
     private static final int T_NOTE = 6;
+    private static final int T_SKELETON = 7;
 
     static class Post {
         String title;
@@ -115,6 +118,7 @@ public class MainActivity extends AppCompatActivity {
     private List<Post> savedPosts = new ArrayList<>();
     private int mode = MODE_HOME;
     private int imageHeight = 0;
+    private boolean loading = true;
     private String selectedLabel = null;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -136,6 +140,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.Theme_InChrist);
         super.onCreate(savedInstanceState);
         if (getSupportActionBar() != null) {
             getSupportActionBar().hide();
@@ -151,6 +156,8 @@ public class MainActivity extends AppCompatActivity {
         adapter = new HomeAdapter();
         list.setAdapter(adapter);
 
+        refresh.setColorSchemeColors(0xFFE3B341);
+        refresh.setProgressBackgroundColorSchemeColor(0xFF1A1C24);
         refresh.setOnRefreshListener(this::load);
 
         findViewById(R.id.btnSearch).setOnClickListener(v -> toggleSearch());
@@ -468,7 +475,9 @@ public class MainActivity extends AppCompatActivity {
             }
             if (json == null) {
                 handler.post(() -> {
+                    loading = false;
                     refresh.setRefreshing(false);
+                    filter();
                     Toast.makeText(MainActivity.this,
                             "Could not load posts. Check your internet and pull down to retry.",
                             Toast.LENGTH_LONG).show();
@@ -481,7 +490,9 @@ public class MainActivity extends AppCompatActivity {
                 parseFeed(json, result, resultLabels);
             } catch (Exception ex) {
                 handler.post(() -> {
+                    loading = false;
                     refresh.setRefreshing(false);
+                    filter();
                     Toast.makeText(MainActivity.this,
                             "Could not read the posts. Pull down to retry.",
                             Toast.LENGTH_LONG).show();
@@ -490,6 +501,7 @@ public class MainActivity extends AppCompatActivity {
             }
             final boolean wasOffline = offline;
             handler.post(() -> {
+                loading = false;
                 all.clear();
                 all.addAll(result);
                 for (Post p : result) {
@@ -561,280 +573,9 @@ public class MainActivity extends AppCompatActivity {
             for (Post p : shown) {
                 items.add(postItem(p));
             }
-            if (shown.isEmpty() && !all.isEmpty()) {
-                items.add(textItem(T_NOTE, "No posts found."));
-            }
-        } else if (mode == MODE_TOPICS) {
-            items.add(textItem(T_SECTION, "Topics"));
-            for (String label : labels) {
-                int count = 0;
-                for (Post p : all) {
-                    if (p.labels.contains(label)) {
-                        count++;
-                    }
-                }
-                items.add(topicItem(label, count + (count == 1 ? " post" : " posts"), label));
-            }
-            if (labels.isEmpty()) {
-                items.add(textItem(T_NOTE, "Topics will appear here."));
-            }
-        } else if (mode == MODE_FAVS) {
-            items.add(textItem(T_SECTION, "Favourite posts"));
-            for (Post p : favourites) {
-                items.add(postItem(p));
-            }
-            if (favourites.isEmpty()) {
-                items.add(textItem(T_NOTE, "No favourite posts yet."));
-            }
-        } else {
-            items.add(textItem(T_SECTION, "Saved for later"));
-            if (savedPosts.isEmpty()) {
-                items.add(textItem(T_NOTE,
-                        "Open any post and tap Save. It will stay here, even without internet."));
-            } else {
-                for (Post p : savedPosts) {
-                    items.add(postItem(p));
-                }
-            }
-            items.add(textItem(T_SECTION, "Books"));
-            items.add(topicItem("My books", "Read and download my books", null));
-        }
-        adapter.notifyDataSetChanged();
-    }
-
-    private void loadImage(final String url, final ImageView view) {
-        imageExecutor.execute(() -> {
-            try {
-                File file = new File(getCacheDir(),
-                        "pic_" + Integer.toHexString(url.hashCode()) + "_" + url.length());
-                if (!file.exists()) {
-                    File tmp = new File(file.getPath() + ".tmp");
-                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                    c.setConnectTimeout(15000);
-                    c.setReadTimeout(20000);
-                    InputStream in = c.getInputStream();
-                    FileOutputStream out = new FileOutputStream(tmp);
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                    }
-                    out.close();
-                    in.close();
-                    c.disconnect();
-                    if (!tmp.renameTo(file)) {
-                        tmp.delete();
-                    }
-                }
-                BitmapFactory.Options bounds = new BitmapFactory.Options();
-                bounds.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(file.getPath(), bounds);
-                int sample = 1;
-                while (bounds.outWidth / (sample * 2) >= 1200) {
-                    sample *= 2;
-                }
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inSampleSize = sample;
-                final Bitmap bmp = BitmapFactory.decodeFile(file.getPath(), opts);
-                if (bmp != null) {
-                    cache.put(url, bmp);
-                    handler.post(() -> {
-                        if (url.equals(view.getTag())) {
-                            view.setImageBitmap(bmp);
-                            view.setAlpha(0f);
-                            view.animate().alpha(1f).setDuration(220).start();
-                        }
-                    });
-                }
-            } catch (Exception ignored) {
-            }
-        });
-    }
-
-    private void showImage(ImageView view, String image) {
-        view.animate().cancel();
-        view.setAlpha(1f);
-        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        view.setBackgroundColor(0xFF1A1C24);
-        view.setTag(image);
-        if (image == null) {
-            view.setImageDrawable(null);
-            return;
-        }
-        Bitmap cached = cache.get(image);
-        if (cached != null) {
-            view.setImageBitmap(cached);
-        } else {
-            view.setImageDrawable(null);
-            loadImage(image, view);
-        }
-    }
-
-    private TextView makeChip(String label, boolean selected) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(14);
-        t.setTypeface(t.getTypeface(), Typeface.BOLD);
-        t.setPadding(dp(18), dp(10), dp(18), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
-        bg.setColor(selected ? 0xFFE3B341 : 0xFF262936);
-        t.setBackground(bg);
-        t.setTextColor(selected ? 0xFF1A1405 : 0xFFF2F2F5);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, dp(8), 0);
-        t.setLayoutParams(lp);
-        return t;
-    }
-
-    private void bindStory(View v) {
-        ((TextView) v.findViewById(R.id.greeting)).setText("As He is, so am I");
-        String d = new SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH)
-                .format(new Date()).toUpperCase(Locale.ENGLISH);
-        ((TextView) v.findViewById(R.id.dateText)).setText(d);
-        v.findViewById(R.id.btnStory).setOnClickListener(x -> openPage(ABOUT_URL, "My story"));
-    }
-
-    private void bindFavRow(View v) {
-        LinearLayout row = v.findViewById(R.id.favRow);
-        row.removeAllViews();
-        LayoutInflater inf = LayoutInflater.from(this);
-        for (final Post p : favourites) {
-            View card = inf.inflate(R.layout.item_fav_card, row, false);
-            ImageView img = card.findViewById(R.id.favImage);
-            TextView t = card.findViewById(R.id.favTitle);
-            t.setText(p.title);
-            showImage(img, p.image);
-            card.setOnClickListener(x -> openPage(p.url, p.title));
-            row.addView(card);
-        }
-    }
-
-    private void bindChips(View v) {
-        LinearLayout row = v.findViewById(R.id.chipRow);
-        row.removeAllViews();
-        TextView allChip = makeChip("All", selectedLabel == null);
-        allChip.setOnClickListener(x -> {
-            selectedLabel = null;
-            filter();
-        });
-        row.addView(allChip);
-        for (final String label : labels) {
-            TextView chip = makeChip(label, label.equals(selectedLabel));
-            chip.setOnClickListener(x -> {
-                selectedLabel = label;
-                filter();
-            });
-            row.addView(chip);
-        }
-    }
-
-    private String sectionTitle() {
-        if (searchBox.getText().toString().trim().length() > 0) {
-            return "Search results";
-        }
-        if (selectedLabel != null) {
-            return selectedLabel;
-        }
-        return "New posts";
-    }
-
-    class SimpleVH extends RecyclerView.ViewHolder {
-        SimpleVH(View v) {
-            super(v);
-        }
-    }
-
-    class PostVH extends RecyclerView.ViewHolder {
-        ImageView image;
-        TextView title;
-        TextView date;
-
-        PostVH(View v) {
-            super(v);
-            image = v.findViewById(R.id.image);
-            title = v.findViewById(R.id.title);
-            date = v.findViewById(R.id.date);
-        }
-    }
-
-    class HomeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
-
-        @Override
-        public int getItemViewType(int position) {
-            return items.get(position).type;
-        }
-
-        @NonNull
-        @Override
-        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
-            LayoutInflater inf = LayoutInflater.from(parent.getContext());
-            if (type == T_STORY) {
-                return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
-            } else if (type == T_SECTION) {
-                return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
-            } else if (type == T_FAV_ROW) {
-                return new SimpleVH(inf.inflate(R.layout.item_fav_row, parent, false));
-            } else if (type == T_CHIPS) {
-                return new SimpleVH(inf.inflate(R.layout.item_chips, parent, false));
-            } else if (type == T_TOPIC) {
-                return new SimpleVH(inf.inflate(R.layout.item_topic, parent, false));
-            } else if (type == T_NOTE) {
-                return new SimpleVH(inf.inflate(R.layout.item_note, parent, false));
-            }
-            return new PostVH(inf.inflate(R.layout.item_post, parent, false));
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-            final Item it = items.get(position);
-            if (it.type == T_STORY) {
-                bindStory(holder.itemView);
-            } else if (it.type == T_SECTION || it.type == T_NOTE) {
-                ((TextView) holder.itemView).setText(it.text);
-            } else if (it.type == T_FAV_ROW) {
-                bindFavRow(holder.itemView);
-            } else if (it.type == T_CHIPS) {
-                bindChips(holder.itemView);
-            } else if (it.type == T_TOPIC) {
-                View v = holder.itemView;
-                ((TextView) v.findViewById(R.id.topicName)).setText(it.text);
-                ((TextView) v.findViewById(R.id.topicSub)).setText(it.sub);
-                v.setOnClickListener(x -> {
-                    if (it.label != null) {
-                        selectedLabel = it.label;
-                        setMode(MODE_HOME);
-                    } else {
-                        startActivity(new Intent(MainActivity.this, BooksActivity.class));
-                    }
-                });
-            } else {
-                bindPost((PostVH) holder, it.post);
-            }
-        }
-
-        private void bindPost(PostVH holder, final Post p) {
-            holder.title.setText(p.title);
-            holder.date.setText(p.date);
-            if (p.image == null) {
-                holder.image.setTag(null);
-                holder.image.setVisibility(View.GONE);
-            } else {
-                holder.image.setVisibility(View.VISIBLE);
-                ViewGroup.LayoutParams lp = holder.image.getLayoutParams();
-                if (lp.height != imageHeight) {
-                    lp.height = imageHeight;
-                    holder.image.setLayoutParams(lp);
-                }
-                showImage(holder.image, p.image);
-            }
-            holder.itemView.setOnClickListener(v -> openPage(p.url, p.title));
-        }
-
-        @Override
-        public int getItemCount() {
-            return items.size();
-        }
-    }
-}
+            if (all.isEmpty() && loading) {
+                items.add(new Item(T_SKELETON));
+                items.add(new Item(T_SKELETON));
+                items.add(new Item(T_SKELETON));
+            } else if (all.isEmpty()) {
+            
