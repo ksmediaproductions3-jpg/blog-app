@@ -9,4 +9,8 @@
         <item name="android:navigationBarColor">@color/c_bg</item>
         <item name="android:textColorPrimary">@color/c_text</item>
     </style>
+
+    <style name="Theme.InChrist.Splash" parent="Theme.InChrist">
+        <item name="android:windowBackground">@drawable/splash</item>
+    </style>
 </resources>
