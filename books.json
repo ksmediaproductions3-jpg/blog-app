@@ -1,3 +1,11 @@
 {
-  "books": []
+  "books": [
+    {
+      "title": "The Right to Be Called Sons",
+      "description": "A book about our place as sons of God, and the right we received in Christ to be called His children.",
+      "cover": "books/sons-cover.png",
+      "url": "books/right-to-be-called-sons.pdf",
+      "free": true
+    }
+  ]
 }
