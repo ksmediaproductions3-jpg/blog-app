@@ -22,16 +22,22 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
 
 public class NewPostService extends JobService {
 
     static final int JOB_ID = 4201;
-    private static final int NOTIFICATION_ID = 1001;
-    private static final String CHANNEL = "new_posts";
+    private static final int NEW_POST_ID = 1001;
+    private static final int DAY_REMINDER_ID = 1002;
+    private static final String CHANNEL_POSTS = "new_posts";
+    private static final String CHANNEL_DAYS = "post_days";
     private static final String PREFS = "notify";
     private static final String KEY_LAST = "lastUrl";
+    private static final String KEY_REMINDER = "reminderDay";
     private static final String FEED =
             "https://inchristsudhakar.blogspot.com/feeds/posts/default?alt=json&max-results=10";
 
@@ -68,6 +74,10 @@ public class NewPostService extends JobService {
     public boolean onStartJob(final JobParameters params) {
         new Thread(() -> {
             try {
+                remindIfPublishingDay();
+            } catch (Exception ignored) {
+            }
+            try {
                 check();
             } catch (Exception ignored) {
             }
@@ -79,6 +89,28 @@ public class NewPostService extends JobService {
     @Override
     public boolean onStopJob(JobParameters params) {
         return true;
+    }
+
+    private void remindIfPublishingDay() {
+        Calendar c = Calendar.getInstance();
+        int day = c.get(Calendar.DAY_OF_WEEK);
+        int hour = c.get(Calendar.HOUR_OF_DAY);
+        if (day != Calendar.MONDAY && day != Calendar.FRIDAY) {
+            return;
+        }
+        if (hour < 8 || hour >= 21) {
+            return;
+        }
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.getTime());
+        SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (today.equals(prefs.getString(KEY_REMINDER, ""))) {
+            return;
+        }
+        prefs.edit().putString(KEY_REMINDER, today).apply();
+        show(DAY_REMINDER_ID, CHANNEL_DAYS, "Posting days",
+                "New post today",
+                "One new post will be released today on InChrist. Open the app to read it.",
+                new Intent(this, MainActivity.class));
     }
 
     private void check() throws Exception {
@@ -137,18 +169,6 @@ public class NewPostService extends JobService {
     }
 
     private void notifyNew(int count, String latestTitle, String latestUrl) {
-        NotificationManager nm =
-                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null || !nm.areNotificationsEnabled()) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(
-                    CHANNEL, "New posts", NotificationManager.IMPORTANCE_DEFAULT);
-            ch.setDescription("Alerts when a new post is published");
-            nm.createNotificationChannel(ch);
-        }
-
         Intent open;
         String title;
         String text;
@@ -163,11 +183,26 @@ public class NewPostService extends JobService {
             title = count + " new posts on InChrist";
             text = "Latest: " + latestTitle;
         }
+        show(NEW_POST_ID, CHANNEL_POSTS, "New posts", title, text, open);
+    }
+
+    private void show(int id, String channel, String channelName,
+                      String title, String text, Intent open) {
+        NotificationManager nm =
+                (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(
+                    channel, channelName, NotificationManager.IMPORTANCE_DEFAULT);
+            nm.createNotificationChannel(ch);
+        }
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, open,
+        PendingIntent pi = PendingIntent.getActivity(this, id, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, channel)
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -175,6 +210,6 @@ public class NewPostService extends JobService {
                 .setColor(0xFFE3B341)
                 .setAutoCancel(true)
                 .setContentIntent(pi);
-        nm.notify(NOTIFICATION_ID, b.build());
+        nm.notify(id, b.build());
     }
 }
