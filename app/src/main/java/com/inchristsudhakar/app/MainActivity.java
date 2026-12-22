@@ -53,6 +53,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -65,6 +66,8 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String BLOG = "https://inchristsudhakar.blogspot.com";
     private static final String FEED = BLOG + "/feeds/posts/default?alt=json&max-results=500";
+    private static final String VERSES_URL =
+            "https://raw.githubusercontent.com/ksmediaproductions3-jpg/blog-app/main/verses.json";
     private static final String ABOUT_URL = BLOG + "/p/about.html";
     private static final String CONTACT_URL = BLOG + "/p/contact.html";
     private static final String EMAIL = "sudhakarkotha65@gmail.com";
@@ -87,6 +90,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int T_TOPIC = 5;
     private static final int T_NOTE = 6;
     private static final int T_SKELETON = 7;
+    private static final int T_VERSE = 8;
 
     static class Post {
         String title;
@@ -120,6 +124,9 @@ public class MainActivity extends AppCompatActivity {
     private int imageHeight = 0;
     private boolean loading = true;
     private String selectedLabel = null;
+    private String verseText = "Herein is our love made perfect, that we may have boldness "
+            + "in the day of judgment: because as he is, so are we in this world.";
+    private String verseRef = "1 John 4:17";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
@@ -189,6 +196,7 @@ public class MainActivity extends AppCompatActivity {
         filter();
         refresh.setRefreshing(true);
         load();
+        loadVerse();
         UpdateChecker.check(this);
         askNotificationPermission();
         NewPostService.schedule(this);
@@ -375,18 +383,21 @@ public class MainActivity extends AppCompatActivity {
         return new File(getFilesDir(), "feed.json");
     }
 
-    private void writeFeedCache(String json) {
+    private File verseFile() {
+        return new File(getFilesDir(), "verses.json");
+    }
+
+    private void writeText(File f, String text) {
         try {
-            FileOutputStream out = new FileOutputStream(feedFile());
-            out.write(json.getBytes("UTF-8"));
+            FileOutputStream out = new FileOutputStream(f);
+            out.write(text.getBytes("UTF-8"));
             out.close();
         } catch (Exception ignored) {
         }
     }
 
-    private String readFeedCache() {
+    private String readText(File f) {
         try {
-            File f = feedFile();
             if (!f.exists()) {
                 return null;
             }
@@ -402,6 +413,14 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private void writeFeedCache(String json) {
+        writeText(feedFile(), json);
+    }
+
+    private String readFeedCache() {
+        return readText(feedFile());
     }
 
     private void parseFeed(String json, List<Post> result, List<String> resultLabels)
@@ -525,6 +544,51 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void loadVerse() {
+        executor.execute(() -> {
+            String json = null;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(VERSES_URL).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(20000);
+                BufferedReader r = new BufferedReader(
+                        new InputStreamReader(c.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                r.close();
+                c.disconnect();
+                json = sb.toString();
+                writeText(verseFile(), json);
+            } catch (Exception e) {
+                json = readText(verseFile());
+            }
+            if (json == null) {
+                return;
+            }
+            try {
+                JSONArray arr = new JSONObject(json).getJSONArray("verses");
+                if (arr.length() == 0) {
+                    return;
+                }
+                Calendar cal = Calendar.getInstance();
+                int idx = (cal.get(Calendar.YEAR) * 366 + cal.get(Calendar.DAY_OF_YEAR))
+                        % arr.length();
+                JSONObject o = arr.getJSONObject(idx);
+                final String t = o.getString("text");
+                final String ref = o.getString("ref");
+                handler.post(() -> {
+                    verseText = t;
+                    verseRef = ref;
+                    filter();
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private Item textItem(int type, String text) {
         Item i = new Item(type);
         i.text = text;
@@ -563,6 +627,9 @@ public class MainActivity extends AppCompatActivity {
         items.clear();
         if (mode == MODE_HOME) {
             items.add(new Item(T_STORY));
+            if (q.isEmpty()) {
+                items.add(new Item(T_VERSE));
+            }
             if (!favourites.isEmpty() && selectedLabel == null && q.isEmpty()) {
                 items.add(textItem(T_SECTION, "Favourite posts"));
                 items.add(new Item(T_FAV_ROW));
@@ -712,6 +779,19 @@ public class MainActivity extends AppCompatActivity {
         v.findViewById(R.id.btnStory).setOnClickListener(x -> openPage(ABOUT_URL, "My story"));
     }
 
+    private void bindVerse(View v) {
+        ((TextView) v.findViewById(R.id.verseText))
+                .setText("\u201C" + verseText + "\u201D");
+        ((TextView) v.findViewById(R.id.verseRef)).setText(verseRef);
+        v.findViewById(R.id.verseShare).setOnClickListener(x -> {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT,
+                    verseText + "\n" + verseRef + "\n\nFrom the InChrist app");
+            startActivity(Intent.createChooser(i, "Share"));
+        });
+    }
+
     private void bindFavRow(View v) {
         LinearLayout row = v.findViewById(R.id.favRow);
         row.removeAllViews();
@@ -788,6 +868,8 @@ public class MainActivity extends AppCompatActivity {
             LayoutInflater inf = LayoutInflater.from(parent.getContext());
             if (type == T_STORY) {
                 return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
+            } else if (type == T_VERSE) {
+                return new SimpleVH(inf.inflate(R.layout.item_verse, parent, false));
             } else if (type == T_SECTION) {
                 return new SimpleVH(inf.inflate(R.layout.item_section, parent, false));
             } else if (type == T_FAV_ROW) {
@@ -809,6 +891,8 @@ public class MainActivity extends AppCompatActivity {
             final Item it = items.get(position);
             if (it.type == T_STORY) {
                 bindStory(holder.itemView);
+            } else if (it.type == T_VERSE) {
+                bindVerse(holder.itemView);
             } else if (it.type == T_SECTION || it.type == T_NOTE) {
                 ((TextView) holder.itemView).setText(it.text);
             } else if (it.type == T_FAV_ROW) {
@@ -862,3 +946,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+    
