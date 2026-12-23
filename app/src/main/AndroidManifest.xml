@@ -27,6 +27,8 @@
 
         <activity android:name=".BooksActivity" />
 
+        <activity android:name=".SettingsActivity" />
+
         <service
             android:name=".NewPostService"
             android:exported="false"
