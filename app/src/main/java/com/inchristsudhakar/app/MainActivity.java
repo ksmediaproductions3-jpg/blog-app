@@ -66,6 +66,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String BLOG = "https://inchristsudhakar.blogspot.com";
     private static final String FEED = BLOG + "/feeds/posts/default?alt=json&max-results=500";
+    private static final String PAGES_FEED = BLOG + "/feeds/pages/default?alt=json";
     private static final String VERSES_URL =
             "https://raw.githubusercontent.com/ksmediaproductions3-jpg/blog-app/main/verses.json";
     private static final String ABOUT_URL = BLOG + "/p/about.html";
@@ -117,6 +118,7 @@ public class MainActivity extends AppCompatActivity {
     private final List<Post> all = new ArrayList<>();
     private final List<Post> shown = new ArrayList<>();
     private final List<Post> favourites = new ArrayList<>();
+    private final List<Post> pages = new ArrayList<>();
     private final List<String> labels = new ArrayList<>();
     private final List<Item> items = new ArrayList<>();
     private List<Post> savedPosts = new ArrayList<>();
@@ -197,6 +199,7 @@ public class MainActivity extends AppCompatActivity {
         refresh.setRefreshing(true);
         load();
         loadVerse();
+        loadPages();
         UpdateChecker.check(this);
         askNotificationPermission();
         NewPostService.schedule(this);
@@ -296,6 +299,15 @@ public class MainActivity extends AppCompatActivity {
         startActivity(i);
     }
 
+    private String pageUrl(String key, String fallback) {
+        for (Post p : pages) {
+            if (p.title != null && p.title.toLowerCase().contains(key)) {
+                return p.url;
+            }
+        }
+        return fallback;
+    }
+
     private void openOutside(Intent intent) {
         try {
             startActivity(intent);
@@ -329,11 +341,11 @@ public class MainActivity extends AppCompatActivity {
         });
         v.findViewById(R.id.rowContact).setOnClickListener(x -> {
             d.dismiss();
-            openPage(CONTACT_URL, "Contact");
+            openPage(pageUrl("contact", CONTACT_URL), "Contact");
         });
         v.findViewById(R.id.rowAbout).setOnClickListener(x -> {
             d.dismiss();
-            openPage(ABOUT_URL, "About");
+            openPage(pageUrl("about", ABOUT_URL), "About");
         });
         v.findViewById(R.id.rowBooks).setOnClickListener(x -> {
             d.dismiss();
@@ -362,9 +374,8 @@ public class MainActivity extends AppCompatActivity {
         return r;
     }
 
-    private String download() throws Exception {
-        URL url = new URL(FEED);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+    private String fetch(String address) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(20000);
         BufferedReader reader = new BufferedReader(
@@ -372,7 +383,7 @@ public class MainActivity extends AppCompatActivity {
         StringBuilder sb = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
-            sb.append(line);
+            sb.append(line).append('\n');
         }
         reader.close();
         conn.disconnect();
@@ -385,6 +396,10 @@ public class MainActivity extends AppCompatActivity {
 
     private File verseFile() {
         return new File(getFilesDir(), "verses.json");
+    }
+
+    private File pagesFile() {
+        return new File(getFilesDir(), "pages.json");
     }
 
     private void writeText(File f, String text) {
@@ -413,14 +428,6 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private void writeFeedCache(String json) {
-        writeText(feedFile(), json);
-    }
-
-    private String readFeedCache() {
-        return readText(feedFile());
     }
 
     private void parseFeed(String json, List<Post> result, List<String> resultLabels)
@@ -485,10 +492,10 @@ public class MainActivity extends AppCompatActivity {
             String json = null;
             boolean offline = false;
             try {
-                json = download();
-                writeFeedCache(json);
+                json = fetch(FEED);
+                writeText(feedFile(), json);
             } catch (Exception ex) {
-                json = readFeedCache();
+                json = readText(feedFile());
                 offline = true;
             }
             if (json == null) {
@@ -544,23 +551,59 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void loadPages() {
+        executor.execute(() -> {
+            String json = null;
+            try {
+                json = fetch(PAGES_FEED);
+                writeText(pagesFile(), json);
+            } catch (Exception e) {
+                json = readText(pagesFile());
+            }
+            if (json == null) {
+                return;
+            }
+            try {
+                final List<Post> result = new ArrayList<>();
+                JSONObject feed = new JSONObject(json).getJSONObject("feed");
+                if (feed.has("entry")) {
+                    JSONArray entries = feed.getJSONArray("entry");
+                    for (int i = 0; i < entries.length(); i++) {
+                        JSONObject e = entries.getJSONObject(i);
+                        Post p = new Post();
+                        p.title = e.getJSONObject("title").getString("$t");
+                        p.date = "";
+                        p.html = e.has("content")
+                                ? e.getJSONObject("content").getString("$t") : "";
+                        JSONArray links = e.getJSONArray("link");
+                        for (int j = 0; j < links.length(); j++) {
+                            JSONObject l = links.getJSONObject(j);
+                            if ("alternate".equals(l.getString("rel"))) {
+                                p.url = l.getString("href");
+                            }
+                        }
+                        if (p.url != null && p.html.length() > 0) {
+                            result.add(p);
+                        }
+                    }
+                }
+                handler.post(() -> {
+                    pages.clear();
+                    pages.addAll(result);
+                    for (Post p : result) {
+                        PostStore.POSTS.put(p.url, p);
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private void loadVerse() {
         executor.execute(() -> {
             String json = null;
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(VERSES_URL).openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(20000);
-                BufferedReader r = new BufferedReader(
-                        new InputStreamReader(c.getInputStream(), "UTF-8"));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = r.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-                r.close();
-                c.disconnect();
-                json = sb.toString();
+                json = fetch(VERSES_URL);
                 writeText(verseFile(), json);
             } catch (Exception e) {
                 json = readText(verseFile());
@@ -682,6 +725,9 @@ public class MainActivity extends AppCompatActivity {
             }
             items.add(textItem(T_SECTION, "Books"));
             items.add(topicItem("My books", "Read and download my books", null));
+            items.add(textItem(T_SECTION, "App"));
+            items.add(topicItem("Settings and about",
+                    "Notifications, reading mode, share and feedback", "#settings"));
         }
         adapter.notifyDataSetChanged();
     }
@@ -776,7 +822,8 @@ public class MainActivity extends AppCompatActivity {
         String d = new SimpleDateFormat("EEEE, MMMM d", Locale.ENGLISH)
                 .format(new Date()).toUpperCase(Locale.ENGLISH);
         ((TextView) v.findViewById(R.id.dateText)).setText(d);
-        v.findViewById(R.id.btnStory).setOnClickListener(x -> openPage(ABOUT_URL, "My story"));
+        v.findViewById(R.id.btnStory).setOnClickListener(x ->
+                openPage(pageUrl("story", pageUrl("about", ABOUT_URL)), "My story"));
     }
 
     private void bindVerse(View v) {
@@ -910,7 +957,9 @@ public class MainActivity extends AppCompatActivity {
                 ((TextView) v.findViewById(R.id.topicName)).setText(it.text);
                 ((TextView) v.findViewById(R.id.topicSub)).setText(it.sub);
                 v.setOnClickListener(x -> {
-                    if (it.label != null) {
+                    if ("#settings".equals(it.label)) {
+                        startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                    } else if (it.label != null) {
                         selectedLabel = it.label;
                         setMode(MODE_HOME);
                     } else {
@@ -946,4 +995,3 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
-    
