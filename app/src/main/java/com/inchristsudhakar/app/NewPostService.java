@@ -92,6 +92,10 @@ public class NewPostService extends JobService {
     }
 
     private void remindIfPublishingDay() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean("alerts_days", true)) {
+            return;
+        }
         Calendar c = Calendar.getInstance();
         int day = c.get(Calendar.DAY_OF_WEEK);
         int hour = c.get(Calendar.HOUR_OF_DAY);
@@ -102,7 +106,6 @@ public class NewPostService extends JobService {
             return;
         }
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.getTime());
-        SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         if (today.equals(prefs.getString(KEY_REMINDER, ""))) {
             return;
         }
@@ -165,6 +168,9 @@ public class NewPostService extends JobService {
             return;
         }
         prefs.edit().putString(KEY_LAST, urls.get(0)).apply();
+        if (!prefs.getBoolean("alerts_posts", true)) {
+            return;
+        }
         notifyNew(count, titles.get(0), urls.get(0));
     }
 
