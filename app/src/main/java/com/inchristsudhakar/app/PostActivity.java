@@ -7,6 +7,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.text.Html;
 import android.text.TextUtils;
 import android.view.View;
 import android.webkit.WebResourceRequest;
@@ -18,6 +21,10 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 public class PostActivity extends AppCompatActivity {
 
     private static final String BLOG = "https://inchristsudhakar.blogspot.com";
@@ -25,12 +32,33 @@ public class PostActivity extends AppCompatActivity {
     private WebView web;
     private TextView btnTheme;
     private TextView btnSave;
+    private TextView btnListen;
     private MainActivity.Post post;
     private String url;
     private String shareTitle;
     private boolean dark;
     private int zoom;
     private SharedPreferences prefs;
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private boolean speaking = false;
+    private String lastUtterance = "";
+
+    private final UtteranceProgressListener ttsListener = new UtteranceProgressListener() {
+        @Override
+        public void onStart(String utteranceId) { }
+
+        @Override
+        public void onDone(String utteranceId) {
+            finishIfLast(utteranceId);
+        }
+
+        @Override
+        public void onError(String utteranceId) {
+            finishIfLast(utteranceId);
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -99,17 +127,20 @@ public class PostActivity extends AppCompatActivity {
 
         btnTheme = findViewById(R.id.btnTheme);
         btnSave = findViewById(R.id.btnSave);
+        btnListen = findViewById(R.id.btnListen);
         boolean reader = post != null && post.html != null && post.html.length() > 0;
         if (reader) {
             updateThemeButton();
             btnTheme.setOnClickListener(v -> toggleTheme());
             updateSaveButton();
             btnSave.setOnClickListener(v -> toggleSave());
+            btnListen.setOnClickListener(v -> toggleListen());
             web.setBackgroundColor(dark ? 0xFF0E0F14 : 0xFFFFFFFF);
             loadReader();
         } else {
             btnTheme.setVisibility(View.GONE);
             btnSave.setVisibility(View.GONE);
+            btnListen.setVisibility(View.GONE);
             if (url != null && url.startsWith("https://")) {
                 web.loadUrl(url);
             }
@@ -165,7 +196,101 @@ public class PostActivity extends AppCompatActivity {
         startActivity(Intent.createChooser(i, "Share"));
     }
 
-    private String buildHtml() {
+    private void toggleListen() {
+        if (speaking) {
+            stopSpeaking();
+            return;
+        }
+        if (tts == null) {
+            tts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS) {
+                    int r = tts.setLanguage(Locale.ENGLISH);
+                    if (r == TextToSpeech.LANG_MISSING_DATA
+                            || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        Toast.makeText(PostActivity.this,
+                                "An English voice is not installed on this phone",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    ttsReady = true;
+                    tts.setOnUtteranceProgressListener(ttsListener);
+                    speak();
+                } else {
+                    Toast.makeText(PostActivity.this,
+                            "Listening is not available on this phone",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        } else if (ttsReady) {
+            speak();
+        }
+    }
+
+    private void speak() {
+        List<String> chunks = split(plainText(), 3500);
+        if (chunks.isEmpty()) {
+            Toast.makeText(this, "Nothing to read in this post", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        tts.stop();
+        for (int i = 0; i < chunks.size(); i++) {
+            tts.speak(chunks.get(i),
+                    i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD,
+                    null, "c" + i);
+        }
+        lastUtterance = "c" + (chunks.size() - 1);
+        speaking = true;
+        btnListen.setText("Stop");
+    }
+
+    private void stopSpeaking() {
+        if (tts != null) {
+            tts.stop();
+        }
+        speaking = false;
+        btnListen.setText("Listen");
+    }
+
+    private void finishIfLast(String id) {
+        if (id != null && id.equals(lastUtterance)) {
+            runOnUiThread(() -> {
+                speaking = false;
+                btnListen.setText("Listen");
+            });
+        }
+    }
+
+    private String plainText() {
+        String h = post.html == null ? "" : post.html;
+        h = h.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ");
+        String body = Html.fromHtml(h, Html.FROM_HTML_MODE_LEGACY).toString();
+        body = body.replace('\uFFFC', ' ')
+                .replaceAll("[ \\t]+", " ")
+                .replaceAll("\\n{3,}", "\n\n")
+                .trim();
+        return post.title + ".\n\n" + body;
+    }
+
+    private List<String> split(String text, int max) {
+        List<String> out = new ArrayList<>();
+        int start = 0;
+        while (start < text.length()) {
+            int end = Math.min(start + max, text.length());
+            if (end < text.length()) {
+                int cut = Math.max(text.lastIndexOf(". ", end), text.lastIndexOf('\n', end));
+                if (cut > start + 500) {
+                    end = cut + 1;
+                }
+            }
+            String piece = text.substring(start, end).trim();
+            if (!piece.isEmpty()) {
+                out.add(piece);
+            }
+            start = end;
+        }
+        return out;
+    }
+        private String buildHtml() {
         String bg = dark ? "#0E0F14" : "#FFFFFF";
         String fg = dark ? "#E8E8EE" : "#1B1B1F";
         String sub = dark ? "#9EA2B5" : "#666666";
@@ -252,5 +377,21 @@ public class PostActivity extends AppCompatActivity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    @Override
+    protected void onPause() {
+        if (speaking) {
+            stopSpeaking();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) {
+            tts.shutdown();
+        }
+        super.onDestroy();
     }
 }
