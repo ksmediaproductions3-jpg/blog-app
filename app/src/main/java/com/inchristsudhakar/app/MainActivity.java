@@ -69,6 +69,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String PAGES_FEED = BLOG + "/feeds/pages/default?alt=json";
     private static final String VERSES_URL =
             "https://raw.githubusercontent.com/ksmediaproductions3-jpg/blog-app/main/verses.json";
+    private static final String ANNOUNCE_URL =
+            "https://raw.githubusercontent.com/ksmediaproductions3-jpg/blog-app/main/announcement.json";
     private static final String ABOUT_URL = BLOG + "/p/about.html";
     private static final String CONTACT_URL = BLOG + "/p/contact.html";
     private static final String EMAIL = "sudhakarkotha65@gmail.com";
@@ -92,6 +94,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int T_NOTE = 6;
     private static final int T_SKELETON = 7;
     private static final int T_VERSE = 8;
+    private static final int T_BANNER = 9;
 
     static class Post {
         String title;
@@ -129,6 +132,11 @@ public class MainActivity extends AppCompatActivity {
     private String verseText = "Herein is our love made perfect, that we may have boldness "
             + "in the day of judgment: because as he is, so are we in this world.";
     private String verseRef = "1 John 4:17";
+    private boolean bannerOn = false;
+    private String bannerId = "";
+    private String bannerTitle = "";
+    private String bannerMessage = "";
+    private String bannerLink = "";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService imageExecutor = Executors.newFixedThreadPool(4);
@@ -200,9 +208,12 @@ public class MainActivity extends AppCompatActivity {
         load();
         loadVerse();
         loadPages();
+        loadBanner();
         UpdateChecker.check(this);
-        askNotificationPermission();
         NewPostService.schedule(this);
+        if (!tourDone()) {
+            startActivity(new Intent(this, WelcomeActivity.class));
+        }
     }
 
     @Override
@@ -211,6 +222,9 @@ public class MainActivity extends AppCompatActivity {
         if (mode == MODE_LIBRARY) {
             refreshSaved();
             filter();
+        }
+        if (tourDone()) {
+            askNotificationPermission();
         }
     }
 
@@ -222,6 +236,10 @@ public class MainActivity extends AppCompatActivity {
         } else {
             super.onBackPressed();
         }
+    }
+
+    private boolean tourDone() {
+        return getSharedPreferences("app", MODE_PRIVATE).getBoolean("tour_done", false);
     }
 
     private void askNotificationPermission() {
@@ -313,6 +331,17 @@ public class MainActivity extends AppCompatActivity {
             startActivity(intent);
         } catch (ActivityNotFoundException e) {
             Toast.makeText(this, "No app found to open this", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openLink(String link, String title) {
+        if (link == null || !link.startsWith("https://")) {
+            return;
+        }
+        if (link.startsWith(BLOG)) {
+            openPage(link, title);
+        } else {
+            openOutside(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
         }
     }
 
@@ -632,6 +661,30 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void loadBanner() {
+        executor.execute(() -> {
+            try {
+                JSONObject o = new JSONObject(fetch(ANNOUNCE_URL));
+                final boolean on = o.optBoolean("enabled", false);
+                final String id = o.optString("id", "");
+                final String t = o.optString("title", "");
+                final String m = o.optString("message", "");
+                final String l = o.optString("link", "");
+                final String dismissed = getSharedPreferences("app", MODE_PRIVATE)
+                        .getString("banner_dismissed", "");
+                handler.post(() -> {
+                    bannerId = id;
+                    bannerTitle = t;
+                    bannerMessage = m;
+                    bannerLink = l;
+                    bannerOn = on && !m.isEmpty() && !id.isEmpty() && !id.equals(dismissed);
+                    filter();
+                });
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private Item textItem(int type, String text) {
         Item i = new Item(type);
         i.text = text;
@@ -670,6 +723,9 @@ public class MainActivity extends AppCompatActivity {
         items.clear();
         if (mode == MODE_HOME) {
             items.add(new Item(T_STORY));
+            if (bannerOn && q.isEmpty()) {
+                items.add(new Item(T_BANNER));
+            }
             if (q.isEmpty()) {
                 items.add(new Item(T_VERSE));
             }
@@ -728,6 +784,10 @@ public class MainActivity extends AppCompatActivity {
             items.add(textItem(T_SECTION, "App"));
             items.add(topicItem("Settings and about",
                     "Notifications, reading mode, share and feedback", "#settings"));
+            items.add(topicItem("Privacy policy",
+                    "How the app treats your information", "#privacy"));
+            items.add(topicItem("Welcome tour",
+                    "See what the app can do", "#tour"));
         }
         adapter.notifyDataSetChanged();
     }
@@ -826,6 +886,24 @@ public class MainActivity extends AppCompatActivity {
                 openPage(pageUrl("story", pageUrl("about", ABOUT_URL)), "My story"));
     }
 
+    private void bindBanner(View v) {
+        ((TextView) v.findViewById(R.id.bannerTitle)).setText(bannerTitle);
+        ((TextView) v.findViewById(R.id.bannerMessage)).setText(bannerMessage);
+        TextView action = v.findViewById(R.id.bannerAction);
+        if (bannerLink.startsWith("https://")) {
+            action.setVisibility(View.VISIBLE);
+            action.setOnClickListener(x -> openLink(bannerLink, bannerTitle));
+        } else {
+            action.setVisibility(View.GONE);
+        }
+        v.findViewById(R.id.bannerClose).setOnClickListener(x -> {
+            getSharedPreferences("app", MODE_PRIVATE).edit()
+                    .putString("banner_dismissed", bannerId).apply();
+            bannerOn = false;
+            filter();
+        });
+    }
+
     private void bindVerse(View v) {
         ((TextView) v.findViewById(R.id.verseText))
                 .setText("\u201C" + verseText + "\u201D");
@@ -915,6 +993,8 @@ public class MainActivity extends AppCompatActivity {
             LayoutInflater inf = LayoutInflater.from(parent.getContext());
             if (type == T_STORY) {
                 return new SimpleVH(inf.inflate(R.layout.item_story, parent, false));
+            } else if (type == T_BANNER) {
+                return new SimpleVH(inf.inflate(R.layout.item_banner, parent, false));
             } else if (type == T_VERSE) {
                 return new SimpleVH(inf.inflate(R.layout.item_verse, parent, false));
             } else if (type == T_SECTION) {
@@ -938,6 +1018,8 @@ public class MainActivity extends AppCompatActivity {
             final Item it = items.get(position);
             if (it.type == T_STORY) {
                 bindStory(holder.itemView);
+            } else if (it.type == T_BANNER) {
+                bindBanner(holder.itemView);
             } else if (it.type == T_VERSE) {
                 bindVerse(holder.itemView);
             } else if (it.type == T_SECTION || it.type == T_NOTE) {
@@ -959,6 +1041,10 @@ public class MainActivity extends AppCompatActivity {
                 v.setOnClickListener(x -> {
                     if ("#settings".equals(it.label)) {
                         startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                    } else if ("#privacy".equals(it.label)) {
+                        startActivity(new Intent(MainActivity.this, PrivacyActivity.class));
+                    } else if ("#tour".equals(it.label)) {
+                        startActivity(new Intent(MainActivity.this, WelcomeActivity.class));
                     } else if (it.label != null) {
                         selectedLabel = it.label;
                         setMode(MODE_HOME);
