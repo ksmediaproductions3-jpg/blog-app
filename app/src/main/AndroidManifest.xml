@@ -29,6 +29,10 @@
 
         <activity android:name=".SettingsActivity" />
 
+        <activity android:name=".PrivacyActivity" />
+
+        <activity android:name=".WelcomeActivity" />
+
         <service
             android:name=".NewPostService"
             android:exported="false"
