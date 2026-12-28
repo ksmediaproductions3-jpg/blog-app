@@ -22,6 +22,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -38,7 +39,12 @@ public class PostActivity extends AppCompatActivity {
     private String shareTitle;
     private boolean dark;
     private int zoom;
+    private boolean readerMode = false;
+    private boolean canSave = false;
+    private boolean announceRestore = false;
+    private float restoreRatio = 0f;
     private SharedPreferences prefs;
+    private SharedPreferences progress;
 
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -72,6 +78,7 @@ public class PostActivity extends AppCompatActivity {
         url = getIntent().getStringExtra("url");
         shareTitle = getIntent().getStringExtra("title");
         post = url == null ? null : PostStore.POSTS.get(url);
+        readerMode = post != null && post.html != null && post.html.length() > 0;
         if (post != null || shareTitle == null) {
             setTitle("InChrist");
         } else {
@@ -79,8 +86,11 @@ public class PostActivity extends AppCompatActivity {
         }
 
         prefs = getSharedPreferences("reader", Context.MODE_PRIVATE);
+        progress = getSharedPreferences("progress", Context.MODE_PRIVATE);
         dark = prefs.getBoolean("dark", true);
         zoom = prefs.getInt("zoom", 100);
+        restoreRatio = readerMode ? progress.getFloat(url, 0f) : 0f;
+        announceRestore = restoreRatio > 0f;
 
         web = findViewById(R.id.web);
         WebSettings s = web.getSettings();
@@ -92,6 +102,30 @@ public class PostActivity extends AppCompatActivity {
         s.setTextZoom(zoom);
 
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String u) {
+                if (!readerMode) {
+                    return;
+                }
+                if (restoreRatio > 0f) {
+                    final float r = restoreRatio;
+                    final boolean announce = announceRestore;
+                    restoreRatio = 0f;
+                    announceRestore = false;
+                    view.postDelayed(() -> {
+                        int h = (int) (view.getContentHeight()
+                                * getResources().getDisplayMetrics().density);
+                        view.scrollTo(0, (int) (r * h));
+                        if (announce) {
+                            Toast.makeText(PostActivity.this,
+                                    "Continuing where you stopped",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }, 900);
+                }
+                view.postDelayed(() -> canSave = true, 1500);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) {
@@ -128,8 +162,7 @@ public class PostActivity extends AppCompatActivity {
         btnTheme = findViewById(R.id.btnTheme);
         btnSave = findViewById(R.id.btnSave);
         btnListen = findViewById(R.id.btnListen);
-        boolean reader = post != null && post.html != null && post.html.length() > 0;
-        if (reader) {
+        if (readerMode) {
             updateThemeButton();
             btnTheme.setOnClickListener(v -> toggleTheme());
             updateSaveButton();
@@ -171,6 +204,9 @@ public class PostActivity extends AppCompatActivity {
     }
 
     private void toggleTheme() {
+        restoreRatio = currentRatio();
+        announceRestore = false;
+        canSave = false;
         dark = !dark;
         prefs.edit().putBoolean("dark", dark).apply();
         updateThemeButton();
@@ -290,11 +326,83 @@ public class PostActivity extends AppCompatActivity {
         }
         return out;
     }
-        private String buildHtml() {
+        private float currentRatio() {
+        int h = (int) (web.getContentHeight() * getResources().getDisplayMetrics().density);
+        if (h <= 0) {
+            return 0f;
+        }
+        return web.getScrollY() / (float) h;
+    }
+
+    private void saveProgress() {
+        if (!readerMode || !canSave || url == null) {
+            return;
+        }
+        float ratio = currentRatio();
+        if (ratio < 0.03f || ratio > 0.92f) {
+            progress.edit().remove(url).apply();
+        } else {
+            progress.edit().putFloat(url, ratio).apply();
+        }
+    }
+
+    private boolean sharesLabel(MainActivity.Post p) {
+        if (post == null || post.labels == null || p.labels == null) {
+            return false;
+        }
+        for (String l : post.labels) {
+            if (!"favourite".equalsIgnoreCase(l) && p.labels.contains(l)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<MainActivity.Post> related() {
+        List<MainActivity.Post> pool = new ArrayList<>();
+        for (MainActivity.Post p : PostStore.POSTS.values()) {
+            if (p.url == null || p.url.equals(url)) {
+                continue;
+            }
+            if (p.date == null || p.date.isEmpty() || p.title == null) {
+                continue;
+            }
+            pool.add(p);
+        }
+        Collections.sort(pool, (a, b) -> b.date.compareTo(a.date));
+        List<MainActivity.Post> out = new ArrayList<>();
+        for (MainActivity.Post p : pool) {
+            if (out.size() >= 3) {
+                break;
+            }
+            if (sharesLabel(p)) {
+                out.add(p);
+            }
+        }
+        for (MainActivity.Post p : pool) {
+            if (out.size() >= 3) {
+                break;
+            }
+            if (!out.contains(p)) {
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    private String thumb(String img) {
+        if (img == null) {
+            return null;
+        }
+        return img.replace("/s1200/", "/w400-h225-c/").replace("=s1200", "=w400-h225-c");
+    }
+
+    private String buildHtml() {
         String bg = dark ? "#0E0F14" : "#FFFFFF";
         String fg = dark ? "#E8E8EE" : "#1B1B1F";
         String sub = dark ? "#9EA2B5" : "#666666";
         String link = dark ? "#E3B341" : "#1A2B5F";
+        String cardBg = dark ? "#1A1C24" : "#F1F3F9";
         String body = post.html == null ? "" : post.html;
         body = body.replaceAll("(?i)(src=[\"'])http://", "$1https://");
 
@@ -313,6 +421,16 @@ public class PostActivity extends AppCompatActivity {
         sb.append("img{max-width:100%;height:auto;border-radius:10px;}");
         sb.append("iframe,video,table{max-width:100%;}");
         sb.append("a{color:").append(link).append(";}");
+        sb.append(".rel h2{font-family:Arial,Helvetica,sans-serif;font-size:20px;")
+                .append("margin:40px 0 8px;}");
+        sb.append("a.card{display:flex;align-items:center;text-decoration:none;")
+                .append("border-radius:14px;padding:10px;margin:10px 0;background:")
+                .append(cardBg).append(";}");
+        sb.append("a.card img{width:96px;height:64px;object-fit:cover;")
+                .append("border-radius:8px;flex:none;margin-right:12px;}");
+        sb.append(".cc{display:block;font-family:Arial,Helvetica,sans-serif;}");
+        sb.append(".ct{display:block;font-weight:bold;font-size:16px;line-height:1.3;}");
+        sb.append(".cd{display:block;font-size:12px;margin-top:4px;opacity:.7;}");
 
         if (dark) {
             sb.append("body *{color:").append(fg).append(" !important;}");
@@ -337,6 +455,27 @@ public class PostActivity extends AppCompatActivity {
         sb.append("<h1 class='t'>").append(TextUtils.htmlEncode(post.title)).append("</h1>");
         sb.append("<div class='m'>").append(post.date).append("</div>");
         sb.append(body);
+
+        if (post.date != null && !post.date.isEmpty()) {
+            List<MainActivity.Post> rel = related();
+            if (!rel.isEmpty()) {
+                sb.append("<div class='rel'><h2>Keep reading</h2>");
+                for (MainActivity.Post p : rel) {
+                    sb.append("<a class='card' href='")
+                            .append(TextUtils.htmlEncode(p.url)).append("'>");
+                    String img = thumb(p.image);
+                    if (img != null) {
+                        sb.append("<img src='").append(TextUtils.htmlEncode(img)).append("'>");
+                    }
+                    sb.append("<span class='cc'><span class='ct'>")
+                            .append(TextUtils.htmlEncode(p.title))
+                            .append("</span><span class='cd'>")
+                            .append(p.date)
+                            .append("</span></span></a>");
+                }
+                sb.append("</div>");
+            }
+        }
 
         if (dark) {
             sb.append("<script>");
@@ -384,6 +523,7 @@ public class PostActivity extends AppCompatActivity {
         if (speaking) {
             stopSpeaking();
         }
+        saveProgress();
         super.onPause();
     }
 
